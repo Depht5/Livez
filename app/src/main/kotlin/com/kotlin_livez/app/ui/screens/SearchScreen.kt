@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,15 +34,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kotlin_livez.app.app.Site
 import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppIconButton
 import com.kotlin_livez.app.ui.components.CompactSearchBar
 import com.kotlin_livez.app.ui.components.LiveRoomCard
 import com.kotlin_livez.app.ui.components.PagedRoomGridCore
 import com.kotlin_livez.app.ui.components.SitePagerTabs
+import com.kotlin_livez.app.ui.components.adaptiveCapsuleShape
 import com.kotlin_livez.app.ui.nav.sharedElementBlockedIndexes
+import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
 import com.kotlin_livez.app.ui.theme.LiveIndicatorRed
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import com.kotlin_livez.core.model.LiveAnchorItem
 import com.kotlin_livez.core.model.LiveRoomItem
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 搜索页（Compose 版）—— 对应 Dart `search_page.dart`，
@@ -124,13 +130,7 @@ fun SearchScreen(modifier: Modifier = Modifier) {
                 .padding(top = 4.dp, end = 12.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 标准 48dp 返回按钮（与本 App 设置页/账号页同款，task 10-17 顶栏补齐）
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clickable { Router.back() },
-                contentAlignment = Alignment.Center,
-            ) {
+            AppIconButton(onClick = { Router.back() }) {
                 Icon(
                     imageVector = CustomIcons.Back,
                     contentDescription = "返回",
@@ -146,15 +146,17 @@ fun SearchScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f),
                 keyboardActions = KeyboardActions(onSearch = { doSearch() }),
             )
-            // 模式切换按钮（对齐现版 modeButton：「直播间」↔「主播」，13sp 红系，
-            // padding 10/6 提供热区；点击只切控制器状态，不自动重搜——对齐现版行为）
+            // 模式切换按钮（对齐现版 modeButton：「直播间」↔「主播」，13sp 主色；
+            // 点击只切控制器状态，不自动重搜——对齐现版行为）
             Text(
                 text = if (searchMode == 0) "直播间" else "主播",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
+                    .padding(start = 4.dp)
+                    .clip(adaptiveCapsuleShape())
                     .clickable { controller.setSearchMode(if (searchMode == 0) 1 else 0) }
-                    .padding(start = 10.dp, top = 6.dp, end = 2.dp, bottom = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
             )
         }
 
@@ -300,7 +302,11 @@ private fun AnchorResultRow(
             )
         }
         if (showDivider) {
-            HorizontalDivider()
+            if (LocalUiStyle.current == AppUiStyle.Miuix) {
+                HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
+            } else {
+                HorizontalDivider()
+            }
         }
     }
 }

@@ -2,36 +2,27 @@ package com.kotlin_livez.app.ui.screens
 
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,9 +31,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.app.modules.mine.account.AccountController
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppActionDialog
+import com.kotlin_livez.app.ui.components.AppConfirmDialog
+import com.kotlin_livez.app.ui.components.AppModalBottomSheet
+import com.kotlin_livez.app.ui.components.AppTextField
+import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
-import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.theme.AppUiStyle
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import kotlinx.coroutines.launch
 
 /**
@@ -102,34 +99,9 @@ fun AccountScreen(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding(),
+            .background(MaterialTheme.colorScheme.surface),
     ) {
-        // M3 顶栏：返回 + 标题（同设置页结构）
-        Row(
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clickable { Router.back() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = CustomIcons.Back,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Text(
-                text = "账号管理",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+        AppTopBar(title = "账号管理", onBack = { Router.back() })
 
         // 与「我的」页同款圆角分组卡片；一平台一行
         Column(
@@ -168,189 +140,183 @@ fun AccountScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    // ===== 底部小窗：各平台的配置项 =====
+    // ===== 底部小窗：各平台的配置项（常驻挂载 + show 驱动 Miuix 弹性动效）=====
 
-    if (showBiliSheet) {
-        AccountSheet(title = "登录哔哩哔哩", onDismiss = { showBiliSheet = false }) {
+    AccountSheet(
+        show = showBiliSheet,
+        title = "登录哔哩哔哩",
+        onDismiss = { showBiliSheet = false },
+    ) {
+        SettingClickRow(
+            title = "网页登录",
+            subtitle = "填写用户名密码登录",
+            onClick = {
+                showBiliSheet = false
+                Router.navigate("weblogin/${Uri.encode("bilibili")}")
+            },
+        )
+        SettingClickRow(
+            title = "扫码登录",
+            subtitle = "使用哔哩哔哩 APP 扫描二维码登录",
+            onClick = {
+                showBiliSheet = false
+                Router.navigate("qrlogin")
+            },
+        )
+        SettingClickRow(
+            title = "Cookie 登录",
+            subtitle = "手动输入 Cookie 登录",
+            onClick = {
+                showBiliSheet = false
+                showBiliCookieDialog = true
+            },
+        )
+        if (biliLogined) {
             SettingClickRow(
-                title = "网页登录",
-                subtitle = "填写用户名密码登录",
+                title = "退出登录",
+                subtitle = "清除 B 站账号",
                 onClick = {
                     showBiliSheet = false
-                    Router.navigate("weblogin/${Uri.encode("bilibili")}")
+                    showLogoutConfirm = true
                 },
             )
+        }
+    }
+
+    AccountSheet(
+        show = showDouyuSheet,
+        title = "斗鱼账号",
+        onDismiss = { showDouyuSheet = false },
+    ) {
+        SettingClickRow(
+            title = "扫码登录",
+            subtitle = "用斗鱼 APP 扫码确认，自动换取并续期 Cookie，无需定期手动更新",
+            onClick = {
+                showDouyuSheet = false
+                Router.navigate("douyuqrlogin")
+            },
+        )
+        SettingClickRow(
+            title = "手动配置 Cookie",
+            subtitle = "粘贴 www.douyu.com 的完整 Cookie",
+            onClick = {
+                showDouyuSheet = false
+                showDouyuCookieDialog = true
+            },
+        )
+        if (douyuHasCookie) {
             SettingClickRow(
-                title = "扫码登录",
-                subtitle = "使用哔哩哔哩 APP 扫描二维码登录",
+                title = "退出登录",
+                subtitle = "清除 Cookie 与续期凭据，恢复匿名播放",
                 onClick = {
-                    showBiliSheet = false
-                    Router.navigate("qrlogin")
+                    showDouyuSheet = false
+                    // setCookie("") 会同时清空 LTP0 / dy_did 两个续期凭据
+                    Router.toast(account.applyDouyuCookieInput(""))
                 },
             )
-            SettingClickRow(
-                title = "Cookie 登录",
-                subtitle = "手动输入 Cookie 登录",
-                onClick = {
-                    showBiliSheet = false
-                    showBiliCookieDialog = true
-                },
-            )
-            if (biliLogined) {
-                SettingClickRow(
-                    title = "退出登录",
-                    subtitle = "清除 B 站账号",
-                    onClick = {
-                        showBiliSheet = false
-                        showLogoutConfirm = true
-                    },
-                )
-            }
         }
     }
 
     // ===== 对话框 =====
 
-    if (showDouyuSheet) {
-        AccountSheet(title = "斗鱼账号", onDismiss = { showDouyuSheet = false }) {
-            SettingClickRow(
-                title = "扫码登录",
-                subtitle = "用斗鱼 APP 扫码确认，自动换取并续期 Cookie，无需定期手动更新",
-                onClick = {
-                    showDouyuSheet = false
-                    Router.navigate("douyuqrlogin")
-                },
-            )
-            SettingClickRow(
-                title = "手动配置 Cookie",
-                subtitle = "粘贴 www.douyu.com 的完整 Cookie",
-                onClick = {
-                    showDouyuSheet = false
-                    showDouyuCookieDialog = true
-                },
-            )
-            if (douyuHasCookie) {
-                SettingClickRow(
-                    title = "退出登录",
-                    subtitle = "清除 Cookie 与续期凭据，恢复匿名播放",
-                    onClick = {
-                        showDouyuSheet = false
-                        // setCookie("") 会同时清空 LTP0 / dy_did 两个续期凭据
-                        Router.toast(account.applyDouyuCookieInput(""))
-                    },
-                )
+    CookieInputDialog(
+        show = showBiliCookieDialog,
+        title = "B 站 Cookie",
+        message = "请输入 Cookie（形如 SESSDATA=...; bili_jct=...）",
+        onDismiss = { showBiliCookieDialog = false },
+        onConfirm = { input ->
+            showBiliCookieDialog = false
+            // B 站 Cookie 登录是挂起调用（setCookie + loadUserInfo），协程桥接
+            coroutineScope.launch {
+                account.doBiliBiliCookieLogin(input.trim())
+                Router.toast("B 站账号登录成功")
             }
-        }
-    }
+        },
+    )
 
-    if (showBiliCookieDialog) {
-        CookieInputDialog(
-            title = "B 站 Cookie",
-            message = "请输入 Cookie（形如 SESSDATA=...; bili_jct=...）",
-            onDismiss = { showBiliCookieDialog = false },
-            onConfirm = { input ->
-                showBiliCookieDialog = false
-                // B 站 Cookie 登录是挂起调用（setCookie + loadUserInfo），协程桥接
-                coroutineScope.launch {
-                    account.doBiliBiliCookieLogin(input.trim())
-                    Router.toast("B 站账号登录成功")
-                }
-            },
-        )
-    }
-
-    if (showDouyuCookieDialog) {
-        CookieInputDialog(
-            title = "配置斗鱼 Cookie",
-            message = "匿名用户的斗鱼高画质可能约 10 分钟后断流；粘贴登录后的 " +
-                "www.douyu.com 完整 Cookie 可恢复高画质长期播放。Cookie 只保存在本机；" +
-                "若 Cookie 内含 LTP0/dy_did，过期后也会自动续期。",
-            initialText = account.currentDouyuCookie(),
-            onDismiss = { showDouyuCookieDialog = false },
-            onConfirm = { input ->
+    CookieInputDialog(
+        show = showDouyuCookieDialog,
+        title = "配置斗鱼 Cookie",
+        message = "匿名用户的斗鱼高画质可能约 10 分钟后断流；粘贴登录后的 " +
+            "www.douyu.com 完整 Cookie 可恢复高画质长期播放。Cookie 只保存在本机；" +
+            "若 Cookie 内含 LTP0/dy_did，过期后也会自动续期。",
+        initialText = account.currentDouyuCookie(),
+        onDismiss = { showDouyuCookieDialog = false },
+        onConfirm = { input ->
+            showDouyuCookieDialog = false
+            Router.toast(account.applyDouyuCookieInput(input))
+        },
+        onClear = if (douyuHasCookie) {
+            {
                 showDouyuCookieDialog = false
-                Router.toast(account.applyDouyuCookieInput(input))
-            },
-            onClear = if (douyuHasCookie) {
-                {
-                    showDouyuCookieDialog = false
-                    Router.toast(account.applyDouyuCookieInput(""))
-                }
-            } else {
-                null
-            },
-        )
-    }
+                Router.toast(account.applyDouyuCookieInput(""))
+            }
+        } else {
+            null
+        },
+    )
 
-    if (showDouyinCookieDialog) {
-        CookieInputDialog(
-            title = "抖音 Cookie",
-            message = "请输入抖音登录 Cookie (sid_guard=...)",
-            onDismiss = { showDouyinCookieDialog = false },
-            onConfirm = { input ->
-                showDouyinCookieDialog = false
-                account.applyDouyinCookieInput(input)
-            },
-        )
-    }
+    CookieInputDialog(
+        show = showDouyinCookieDialog,
+        title = "抖音 Cookie",
+        message = "请输入抖音登录 Cookie (sid_guard=...)",
+        onDismiss = { showDouyinCookieDialog = false },
+        onConfirm = { input ->
+            showDouyinCookieDialog = false
+            account.applyDouyinCookieInput(input)
+        },
+    )
 
-    if (showLogoutConfirm) {
-        AlertDialog(
-            onDismissRequest = { showLogoutConfirm = false },
-            title = { Text(text = "退出登录") },
-            text = { Text(text = "确定清除 B 站账号吗？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showLogoutConfirm = false
-                        account.logoutBilibili()
-                    },
-                ) {
-                    // 破坏性动作统一 error 色（task 10-17；清除账号语义同「取消关注」）
-                    Text(text = "退出", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLogoutConfirm = false }) { Text(text = "取消") }
-            },
-        )
-    }
+    AppConfirmDialog(
+        show = showLogoutConfirm,
+        title = "退出登录",
+        message = "确定清除 B 站账号吗？",
+        confirmText = "退出",
+        onConfirm = {
+            showLogoutConfirm = false
+            account.logoutBilibili()
+        },
+        onDismiss = { showLogoutConfirm = false },
+    )
 }
 
 /**
  * 平台配置小窗 —— 标题 + 若干配置项（复用 [SettingClickRow] 保持与列表同一行型）。
- * 对应 Dart `Utils.showBottomSheet(title: ..., child: Column(ListTile...))`。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AccountSheet(
+    show: Boolean,
     title: String,
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.padding(bottom = 24.dp)) {
-            Text(
-                text = title,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp),
-            )
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    AppModalBottomSheet(
+        show = show,
+        onDismiss = onDismiss,
+        title = if (isMiuix) title else null,
+    ) {
+        Column(modifier = Modifier.padding(bottom = 16.dp)) {
+            if (!isMiuix) {
+                Text(
+                    text = title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp),
+                )
+            }
             content()
         }
     }
 }
 
 /**
- * 粘贴 Cookie 输入对话框 —— 对齐现版 showCookieDialog：
- * 标题 + 说明文案 + 多行输入框（3-6 行）+ 可选「清除」+ 保存/取消按钮。
- *
- * 多个函数参数（onDismiss/onConfirm/onClear）——**调用处一律具名传参**，
- * 不用 trailing lambda（会绑到最后一个参数，见 ui-compose.md gotcha 2）。
+ * 粘贴 Cookie 输入对话框 —— 标题 + 说明文案 + 多行输入框（3-6 行）+ 可选「清除」+ 保存/取消按钮。
  */
 @Composable
 private fun CookieInputDialog(
+    show: Boolean,
     title: String,
     message: String,
     onDismiss: () -> Unit,
@@ -359,37 +325,34 @@ private fun CookieInputDialog(
     onClear: (() -> Unit)? = null,
 ) {
     var input by remember { mutableStateOf(initialText) }
+    LaunchedEffect(show, initialText) {
+        if (show) input = initialText
+    }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = title) },
-        text = {
-            Column {
-                Text(text = message, fontSize = 14.sp)
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = {
-                        Text(text = "在此输入 Cookie", fontSize = 14.sp, maxLines = 1)
-                    },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                )
+    AppActionDialog(
+        show = show,
+        title = title,
+        onDismiss = onDismiss,
+        confirmText = "保存",
+        onConfirm = { onConfirm(input) },
+        dismissText = "取消",
+    ) {
+        Text(text = message, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(modifier = Modifier.height(10.dp))
+        AppTextField(
+            value = input,
+            onValueChange = { input = it },
+            placeholder = "在此输入 Cookie",
+            singleLine = false,
+            minLines = 3,
+            maxLines = 6,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (onClear != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            TextButton(onClick = onClear) {
+                Text(text = "清除已保存 Cookie", color = MaterialTheme.colorScheme.error)
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(input) }) { Text(text = "保存") }
-        },
-        dismissButton = {
-            Row {
-                if (onClear != null) {
-                    TextButton(onClick = onClear) { Text(text = "清除") }
-                }
-                TextButton(onClick = onDismiss) { Text(text = "取消") }
-            }
-        },
-    )
+        }
+    }
 }

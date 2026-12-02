@@ -594,6 +594,23 @@ private fun MainNavigationRail(currentIndex: Int, onSelect: (Int) -> Unit) {
             .fillMaxHeight()
             .width(80.dp),
     ) {
+        val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+        val railCapsuleShape = if (isMiuix) miuixCapsuleShape() else CircleShape
+        val railPillColor = if (isMiuix) {
+            MiuixTheme.colorScheme.tertiaryContainer
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        }
+        val railSelectedTint = if (isMiuix) {
+            MiuixTheme.colorScheme.onTertiaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        }
+        val railUnselectedTint = if (isMiuix) {
+            MiuixTheme.colorScheme.onSurfaceContainerVariant
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -602,6 +619,15 @@ private fun MainNavigationRail(currentIndex: Int, onSelect: (Int) -> Unit) {
                 )
                 .padding(top = 8.dp),
         ) {
+            if (isMiuix) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .width(0.5.dp)
+                        .background(MiuixTheme.colorScheme.dividerLine),
+                )
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -610,18 +636,14 @@ private fun MainNavigationRail(currentIndex: Int, onSelect: (Int) -> Unit) {
                         IntOffset(0, y)
                     }
                     .size(width = pillWidth, height = pillHeight)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                    .clip(railCapsuleShape)
+                    .background(railPillColor),
             )
             Column(modifier = Modifier.fillMaxWidth()) {
                 titles.forEachIndexed { index, title ->
                     val selected = currentIndex == index
                     val iconTint by animateColorAsState(
-                        targetValue = if (selected) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        targetValue = if (selected) railSelectedTint else railUnselectedTint,
                         animationSpec = tween(durationMillis = 200),
                         label = "mainNavigationRailTint_$index",
                     )

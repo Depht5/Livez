@@ -29,12 +29,15 @@ import com.kotlin_livez.app.app.Utils
 import com.kotlin_livez.app.ui.nav.activateSharedRoom
 import com.kotlin_livez.app.ui.nav.liveRoomContainerSharedElement
 import com.kotlin_livez.app.ui.nav.liveRoomCoverSharedElement
+import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
 import com.kotlin_livez.app.ui.theme.LiveOrange
 import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import com.kotlin_livez.app.ui.theme.cardContainerColor
 import com.kotlin_livez.app.ui.theme.imagePlaceholderColor
 import com.kotlin_livez.core.model.LiveRoomItem
+import top.yukonga.miuix.kmp.theme.miuixShape
 
 /**
  * 直播间卡片（Compose 版）—— 对应 Dart `LiveRoomCard` 与现版 View 体系
@@ -69,27 +72,28 @@ fun LiveRoomCard(
     } else {
         Modifier
     }
-    // 深色/纯黑主题下跳过 2dp 阴影（task 10-17-ui-power-and-recomposition-governance）：
-    // 深色底上阴影几乎不可见，却仍要按 elevation 录一层阴影绘制指令。
-    // 浅色下保持 8dp 圆角 + 2dp 阴影的既有视觉；只动 shadow 这一条件。
+    // 卡片圆角：Miuix 走 12dp G2 连续曲率圆角（HyperOS 卡片语言），Material 3 维持 8dp 圆角。
+    // 深色/纯黑主题下跳过阴影（省绘制开销）；浅色 Miuix 卡片与 #F7F7F7 画布对比充分，给轻 1dp 阴影。
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    val cardShape = if (isMiuix) miuixShape(12.dp) else RoundedCornerShape(8.dp)
     val cardShadow = if (LocalAppDarkTheme.current) {
         Modifier
     } else {
-        Modifier.shadow(elevation = 2.dp, shape = RoundedCornerShape(8.dp))
+        Modifier.shadow(elevation = if (isMiuix) 1.dp else 2.dp, shape = cardShape)
     }
     Column(
         modifier = containerSharedModifier
             .then(modifier)
             .fillMaxWidth()
             // 卡片容器色（task 08-29-chat-pin-bubble-follow-grid）：深色 = #1D1B20
-            //（介于页面背景与底栏之间的灰）；浅色 = surface。8dp 圆角不变
+            //（介于页面背景与底栏之间的灰）；浅色 = surface；Miuix 模式下由 AppTheme 桥接至 surfaceContainer。
             .then(cardShadow)
             // 圆角涟漪裁剪（本任务）：`.background(color, shape).clickable(...)` 不会裁剪
             // clickable 的默认 ripple（溢出圆角呈直角矩形），故显式先 clip 再 background/clickable。
             // 顺序要点：clip 必须排在 `.shadow` **之后** —— shadow 画在自己的图层上，
             // 若 clip 在其之前，阴影会被同一圆角裁掉；放之后则只裁内容与涟漪，阴影照常绘制。
-            .clip(RoundedCornerShape(8.dp))
-            .background(cardContainerColor(), RoundedCornerShape(8.dp))
+            .clip(cardShape)
+            .background(cardContainerColor(), cardShape)
             .clickable(
                 onClick = {
                     // 点击瞬间把卡片已有的封面/标题/主播名写进转场种子（task

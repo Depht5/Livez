@@ -262,11 +262,16 @@ private fun MineMenuRow(entry: MineEntry, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = entry.title, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                text = entry.title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
             if (entry.subtitle.isNotEmpty()) {
                 Text(
                     text = entry.subtitle,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp),
                 )

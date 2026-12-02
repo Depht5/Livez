@@ -1,20 +1,14 @@
 package com.kotlin_livez.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,8 +26,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kotlin_livez.app.modules.mine.account.bilibili.BiliBiliQRLoginController
 import com.kotlin_livez.app.modules.mine.account.bilibili.QRStatus
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppLoadingIndicator
+import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.QrCodeImage
-import com.kotlin_livez.app.ui.theme.CustomIcons
 
 /**
  * B 站扫码登录页（Compose 版）—— 对应 Dart `qr_login_page.dart`，
@@ -68,40 +63,9 @@ fun QRLoginScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding(),
+            .background(MaterialTheme.colorScheme.surface),
     ) {
-        // 顶栏：48dp 返回按钮 + 居中标题（右侧同宽占位保持标题居中；与本 App 分类详情页同款）
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clickable { Router.back() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = CustomIcons.Back,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Text(
-                text = "B 站扫码登录",
-                fontSize = 18.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 12.dp),
-            )
-            // 右侧占位使标题居中（与返回按钮对称）
-            Box(modifier = Modifier.size(48.dp))
-        }
+        AppTopBar(title = "B 站扫码登录", onBack = { Router.back() })
 
         // 状态区：占满剩余高度并垂直居中
         Box(
@@ -112,9 +76,8 @@ fun QRLoginScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             contentAlignment = Alignment.Center,
         ) {
             when (status) {
-                QRStatus.loading -> CircularProgressIndicator(
-                    modifier = Modifier.size(32.dp),
-                    strokeWidth = 3.dp,
+                QRStatus.loading -> AppLoadingIndicator(
+                    size = 32.dp,
                     color = MaterialTheme.colorScheme.primary,
                 )
 

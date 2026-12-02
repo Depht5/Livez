@@ -15,17 +15,21 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
+import top.yukonga.miuix.kmp.basic.SliderDefaults as MiuixSliderDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle as MiuixSmallTitle
 import top.yukonga.miuix.kmp.extra.SuperArrow
 import top.yukonga.miuix.kmp.extra.SuperSwitch
@@ -38,7 +42,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * - [AppUiStyle.Material3]：保留既有 Material 3 卡片与控件规格。
  */
 
-/** 分组标题：Miuix 走 `SmallTitle`，M3 走 13sp primary 色小标题。 */
+/** 分组标题：Miuix 走 `SmallTitle`，M3 走 13sp Bold primary 色小标题。 */
 @Composable
 fun SettingSectionTitle(text: String, modifier: Modifier = Modifier) {
     if (LocalUiStyle.current == AppUiStyle.Miuix) {
@@ -48,6 +52,7 @@ fun SettingSectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier
             .fillMaxWidth()
@@ -100,7 +105,8 @@ fun SettingClickRow(
 
 /**
  * 开关行：标题+副标题+右侧开关。
- * - Miuix 模式下 `SuperSwitch` 内置 `ToggleOn/ToggleOff` 触感，不再叠加 `performSettingToggleHaptic` 防双震；
+ * - Miuix 模式下用 [NoOpHapticFeedback] 屏蔽 `SuperSwitch` 内置语义震动，统一走
+ *   [performSettingToggleHaptic]，确保与 Material 3 线性马达手感完全一致且无双震；
  * - M3 模式下整行 `toggleable` + 线性马达触感，Switch 自身 `onCheckedChange = null` 防双重回调。
  */
 @Composable
@@ -112,18 +118,23 @@ fun SettingSwitchRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val view = LocalView.current
     if (LocalUiStyle.current == AppUiStyle.Miuix) {
-        SuperSwitch(
-            checked = checked,
-            onCheckedChange = onChange,
-            title = title,
-            summary = subtitle.ifEmpty { null },
-            enabled = enabled,
-            modifier = modifier,
-        )
+        CompositionLocalProvider(LocalHapticFeedback provides NoOpHapticFeedback) {
+            SuperSwitch(
+                checked = checked,
+                onCheckedChange = { next ->
+                    view.performSettingToggleHaptic(next)
+                    onChange(next)
+                },
+                title = title,
+                summary = subtitle.ifEmpty { null },
+                enabled = enabled,
+                modifier = modifier,
+            )
+        }
         return
     }
-    val view = LocalView.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -165,6 +176,7 @@ fun SettingSliderRow(
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
 ) {
+    val view = LocalView.current
     val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -176,14 +188,25 @@ fun SettingSliderRow(
         if (isMiuix) {
             MiuixSlider(
                 value = value,
-                onValueChange = onValueChange,
+                onValueChange = { next ->
+                    if (next != value) {
+                        view.performSettingSliderHaptic()
+                    }
+                    onValueChange(next)
+                },
                 valueRange = valueRange,
+                hapticEffect = MiuixSliderDefaults.SliderHapticEffect.None,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
             )
         } else {
             Slider(
                 value = value,
-                onValueChange = onValueChange,
+                onValueChange = { next ->
+                    if (next != value) {
+                        view.performSettingSliderHaptic()
+                    }
+                    onValueChange(next)
+                },
                 valueRange = valueRange,
                 modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
             )
@@ -191,7 +214,7 @@ fun SettingSliderRow(
     }
 }
 
-/** 标题+副标题垂直文本组（对齐旧版 rowTexts；禁用态用 outline 弱化）。 */
+/** 标题+副标题垂直文本组（主标题 16sp Medium，副标题 13sp）。 */
 @Composable
 private fun SettingRowTexts(
     title: String,
@@ -203,7 +226,8 @@ private fun SettingRowTexts(
     Column(modifier = modifier) {
         Text(
             text = title,
-            fontSize = if (isMiuix) 16.sp else 15.sp,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium,
             color = if (enabled) {
                 if (isMiuix) MiuixTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface
             } else {
@@ -213,7 +237,7 @@ private fun SettingRowTexts(
         if (subtitle.isNotEmpty()) {
             Text(
                 text = subtitle,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 color = if (enabled) {
                     if (isMiuix) {
                         MiuixTheme.colorScheme.onSurfaceVariantSummary

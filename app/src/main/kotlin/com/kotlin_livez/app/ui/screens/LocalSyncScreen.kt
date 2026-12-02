@@ -12,7 +12,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,23 +20,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -66,12 +56,20 @@ import com.kotlin_livez.app.services.ConnectedPeer
 import com.kotlin_livez.app.services.SyncService
 import com.kotlin_livez.app.ui.PortraitCaptureActivity
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppInfoDialog
+import com.kotlin_livez.app.ui.components.AppLoadingIndicator
+import com.kotlin_livez.app.ui.components.AppModalBottomSheet
+import com.kotlin_livez.app.ui.components.AppPrimaryButton
+import com.kotlin_livez.app.ui.components.AppTextField
+import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.QrCodeImage
 import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SyncDeviceRow
+import com.kotlin_livez.app.ui.components.adaptiveShape
 import com.kotlin_livez.app.ui.components.performSettingClickHaptic
-import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.theme.AppUiStyle
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 
 /**
  * 局域网同步页 —— 对应 Dart `local_sync_page.dart`（task 10-24-lan-sync-ui）。
@@ -84,7 +82,6 @@ import com.kotlin_livez.app.ui.theme.CustomIcons
  * 远程同步房间已按用户决策永久移除（2026-10-24）：扫码结果不再特判 6 位房间号，
  * 非地址内容统一走地址解析失败提示。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     // 服务会话启动（task 10-25-lan-sync-polish）：先启动再建控制器，保证控制器 init 的首包
@@ -114,8 +111,12 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 
     var connecting by remember { mutableStateOf(false) }
     var connectError by remember { mutableStateOf<String?>(null) }
+    var lastConnectError by remember { mutableStateOf("") }
+    if (connectError != null) lastConnectError = connectError.orEmpty()
     var showInfo by remember { mutableStateOf(false) }
     var pickerAddresses by remember { mutableStateOf<List<String>?>(null) }
+    var lastPickerAddresses by remember { mutableStateOf<List<String>>(emptyList()) }
+    if (pickerAddresses != null) lastPickerAddresses = pickerAddresses.orEmpty()
 
     // 对端连接时自动关闭二维码弹层（用户决策 task 10-25-lan-sync-polish）：监听已连接地址集合的
     // 新增；仅新增时关闭（TTL 过期移除不触发）
@@ -213,42 +214,19 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         )
     }
 
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding(),
+            .background(MaterialTheme.colorScheme.surface),
     ) {
-        // 顶栏：返回 + 居中标题 + 右侧「信息」（与 QRLoginScreen 同款 48dp 触控区结构）
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clickable { onBack() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = CustomIcons.Back,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Text(
-                text = "局域网数据同步",
-                fontSize = 18.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 12.dp),
-            )
-            TextButton(onClick = { showInfo = true }) { Text(text = "信息") }
-        }
+        AppTopBar(
+            title = "局域网数据同步",
+            onBack = onBack,
+            actions = {
+                TextButton(onClick = { showInfo = true }) { Text(text = "信息") }
+            },
+        )
 
         Column(
             modifier = Modifier
@@ -260,12 +238,11 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             // 地址输入卡：输入框（尾部扫一扫）+ 连接按钮
             SettingGroupCard {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    OutlinedTextField(
+                    AppTextField(
                         value = addressText,
                         onValueChange = { controller.addressText.value = it },
+                        placeholder = "请输入客户端地址或扫码自动填写",
                         singleLine = true,
-                        label = { Text("客户端地址") },
-                        placeholder = { Text("请输入地址或扫码自动填写") },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { connectTo() }),
                         trailingIcon = {
@@ -274,7 +251,7 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    Button(
+                    AppPrimaryButton(
                         onClick = { connectTo() },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(text = "连接") }
@@ -393,52 +370,56 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { }) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier
+                    .clip(adaptiveShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 32.dp, vertical = 24.dp),
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(36.dp))
+                AppLoadingIndicator(size = 32.dp)
                 Spacer(modifier = Modifier.height(12.dp))
-                Text(text = "连接中...", fontSize = 14.sp)
+                Text(text = "连接中...", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
             }
         }
     }
 
-    // 连接失败：长文案弹窗（对齐 Dart Utils.showMessageDialog，selectable 不适用于 AlertDialog）
-    connectError?.let { message ->
-        AlertDialog(
-            onDismissRequest = { connectError = null },
-            title = { Text(text = "连接失败") },
-            text = { Text(text = message) },
-            confirmButton = {
-                TextButton(onClick = { connectError = null }) { Text(text = "确定") }
-            },
-        )
+    // 连接失败：长文案弹窗
+    AppInfoDialog(
+        show = connectError != null,
+        title = "连接失败",
+        dismissText = "确定",
+        onDismiss = { connectError = null },
+    ) {
+        Text(text = lastConnectError, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
     }
 
-    // 本机信息弹层：二维码 + 服务状态（对齐 Dart showInfo）
-    if (showInfo) {
-        LocalSyncInfoSheet(onDismiss = { showInfo = false })
-    }
+    // 本机信息弹层：二维码 + 服务状态（常驻挂载 + show 驱动 Miuix 弹性动效）
+    LocalSyncInfoSheet(show = showInfo, onDismiss = { showInfo = false })
 
-    // 扫码结果含多个地址：选择弹层（对齐 Dart showPickerAddress）
-    pickerAddresses?.let { addresses ->
-        ModalBottomSheet(onDismissRequest = { pickerAddresses = null }) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+    // 扫码结果含多个地址：选择弹层
+    AppModalBottomSheet(
+        show = pickerAddresses != null,
+        onDismiss = { pickerAddresses = null },
+        title = if (isMiuix) "请选择地址" else null,
+    ) {
+        val addresses = pickerAddresses ?: lastPickerAddresses
+        Column(modifier = Modifier.padding(bottom = 16.dp)) {
+            if (!isMiuix) {
                 Text(
                     text = "请选择地址",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
                 )
-                addresses.forEach { address ->
-                    SettingClickRow(
-                        title = address,
-                        subtitle = "",
-                        onClick = {
-                            pickerAddresses = null
-                            controller.addressText.value = address
-                        },
-                    )
-                }
+            }
+            addresses.forEach { address ->
+                SettingClickRow(
+                    title = address,
+                    subtitle = "",
+                    onClick = {
+                        pickerAddresses = null
+                        controller.addressText.value = address
+                    },
+                )
             }
         }
     }
@@ -448,9 +429,8 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
  * 本机信息弹层 —— 对应 Dart `LocalSyncController.showInfo`：
  * 服务运行中展示地址二维码（供对端扫）+ 三段状态文案；点二维码关闭。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LocalSyncInfoSheet(onDismiss: () -> Unit) {
+private fun LocalSyncInfoSheet(show: Boolean, onDismiss: () -> Unit) {
     val httpRunning by SyncService.httpRunning.collectAsStateWithLifecycle()
     val httpErrorMsg by SyncService.httpErrorMsg.collectAsStateWithLifecycle()
     val udpErrorMsg by SyncService.udpErrorMsg.collectAsStateWithLifecycle()
@@ -461,7 +441,11 @@ private fun LocalSyncInfoSheet(onDismiss: () -> Unit) {
         .filter { it.isNotEmpty() }
         .map { "$it:${SyncService.httpPort}" }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppModalBottomSheet(
+        show = show,
+        onDismiss = onDismiss,
+        title = if (LocalUiStyle.current == AppUiStyle.Miuix) "本机信息" else null,
+    ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,

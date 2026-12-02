@@ -50,6 +50,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -60,6 +61,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.kotlin_livez.app.app.EventBus
 import com.kotlin_livez.app.app.Site
+import com.kotlin_livez.app.ui.theme.AppUiStyle
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
+import top.yukonga.miuix.kmp.theme.miuixCapsuleShape
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -232,13 +236,19 @@ fun SiteTabRow(
     siteNameFontSize: TextUnit? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     // 未选中站名颜色（绘制期插值的起点）；选中色由调用方以 indicatorColor 传入
     val unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
     // 站名排版：与 material3 `Text(text, fontSize = …)` 等价的样式 —— 基础来自主题下发的
     // LocalTextStyle（MaterialTheme 里 `ProvideTextStyle(typography.bodyLarge)`），仅覆盖字号。
     // BasicText 不读 LocalTextStyle，必须显式传入，否则字重/行高/字距会退回 TextStyle.Default。
     // 字号可被调用方覆盖（siteNameFontSize，默认 16sp = 首页/分类页现状）。
-    val tabTextStyle = LocalTextStyle.current.merge(TextStyle(fontSize = siteNameFontSize ?: 16.sp))
+    val tabTextStyle = LocalTextStyle.current.merge(
+        TextStyle(
+            fontSize = siteNameFontSize ?: 16.sp,
+            fontWeight = if (isMiuix) FontWeight.Medium else null,
+        ),
+    )
 
     Row(
         modifier = modifier
@@ -302,7 +312,13 @@ fun SiteTabRow(
                                         )
                                     }
                                 }
-                                .background(indicatorColor),
+                                .then(
+                                    if (isMiuix) {
+                                        Modifier.background(indicatorColor, miuixCapsuleShape())
+                                    } else {
+                                        Modifier.background(indicatorColor)
+                                    },
+                                ),
                         )
                     }
                 },

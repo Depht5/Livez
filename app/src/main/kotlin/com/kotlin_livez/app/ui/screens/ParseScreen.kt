@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,16 +15,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -36,13 +30,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,10 +42,17 @@ import androidx.compose.ui.unit.sp
 import com.kotlin_livez.app.app.Site
 import com.kotlin_livez.app.modules.mine.parse.ParseController
 import com.kotlin_livez.app.ui.Router
-import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.components.AppActionDialog
+import com.kotlin_livez.app.ui.components.AppPrimaryButton
+import com.kotlin_livez.app.ui.components.AppSecondaryButton
+import com.kotlin_livez.app.ui.components.AppTopBar
+import com.kotlin_livez.app.ui.components.adaptiveShape
+import com.kotlin_livez.app.ui.theme.AppUiStyle
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import com.kotlin_livez.core.model.LivePlayQuality
 import com.kotlin_livez.core.model.LiveRoomDetail
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 链接解析页（对应 Dart `lib/modules/mine/parse/parse_page.dart`，按产品要求重设计）。
@@ -77,7 +76,11 @@ fun ParseScreen(modifier: Modifier = Modifier) {
     // 进行中的动作：null 空闲；"jump" 跳转中；"direct" 直链中
     var busyAction by remember { mutableStateOf<String?>(null) }
     var qualityPicker by remember { mutableStateOf<QualityPicker?>(null) }
+    var lastQualityPicker by remember { mutableStateOf<QualityPicker?>(null) }
+    if (qualityPicker != null) lastQualityPicker = qualityPicker
     var linePicker by remember { mutableStateOf<LinePicker?>(null) }
+    var lastLinePicker by remember { mutableStateOf<LinePicker?>(null) }
+    if (linePicker != null) lastLinePicker = linePicker
 
     fun copyToClipboard(url: String) {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -123,37 +126,13 @@ fun ParseScreen(modifier: Modifier = Modifier) {
         }
     }
 
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding(),
+            .background(MaterialTheme.colorScheme.surface),
     ) {
-        // 顶栏：返回 + 标题（与设置/关于页同规格）
-        Row(
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clickable { Router.back() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = CustomIcons.Back,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Text(
-                text = "解析链接",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+        AppTopBar(title = "解析链接", onBack = { Router.back() })
 
         Column(
             modifier = Modifier
@@ -164,12 +143,18 @@ fun ParseScreen(modifier: Modifier = Modifier) {
         ) {
             Spacer(Modifier.height(8.dp))
 
-            // 输入区：加深主题色圆角矩形（与设置页分组卡片同规格）
+            // 输入区：Miuix 走 G2 16dp 圆角 + surfaceContainer，M3 维持 12dp 圆角 + surfaceContainerHigh
+            val cardShape = adaptiveShape(if (isMiuix) 16.dp else 12.dp)
+            val cardBg = if (isMiuix) {
+                MiuixTheme.colorScheme.surfaceContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    .clip(cardShape)
+                    .background(cardBg),
             ) {
                 TextField(
                     value = input,
@@ -205,7 +190,7 @@ fun ParseScreen(modifier: Modifier = Modifier) {
                         .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Button(
+                    AppPrimaryButton(
                         onClick = { jump() },
                         modifier = Modifier.weight(1f).height(44.dp),
                         enabled = busyAction == null,
@@ -220,7 +205,7 @@ fun ParseScreen(modifier: Modifier = Modifier) {
                             Text(text = "链接跳转", fontSize = 14.sp)
                         }
                     }
-                    FilledTonalButton(
+                    AppSecondaryButton(
                         onClick = { fetchDirectLink() },
                         modifier = Modifier.weight(1f).height(44.dp),
                         enabled = busyAction == null,
@@ -254,90 +239,97 @@ fun ParseScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    qualityPicker?.let { picker ->
-        AlertDialog(
-            onDismissRequest = { qualityPicker = null },
-            title = { Text("选择清晰度") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    picker.qualities.forEach { quality ->
-                        Text(
-                            text = quality.quality,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    qualityPicker = null
-                                    scope.launch {
-                                        busyAction = "direct"
-                                        val playUrl = controller.loadPlayUrls(
-                                            roomId = picker.roomId,
-                                            site = picker.site,
-                                            detail = picker.detail,
-                                            quality = quality,
-                                        )
-                                        busyAction = null
-                                        if (playUrl == null || playUrl.urls.isEmpty()) {
-                                            Router.toast("读取直链失败")
-                                        } else {
-                                            linePicker = LinePicker(playUrl.urls)
-                                        }
+    val itemShape = adaptiveShape(10.dp)
+    AppActionDialog(
+        show = qualityPicker != null,
+        title = "选择清晰度",
+        onDismiss = { qualityPicker = null },
+        dismissText = if (isMiuix) "取消" else null,
+    ) {
+        val picker = qualityPicker ?: lastQualityPicker
+        if (picker != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                picker.qualities.forEach { quality ->
+                    Text(
+                        text = quality.quality,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(itemShape)
+                            .clickable {
+                                qualityPicker = null
+                                scope.launch {
+                                    busyAction = "direct"
+                                    val playUrl = controller.loadPlayUrls(
+                                        roomId = picker.roomId,
+                                        site = picker.site,
+                                        detail = picker.detail,
+                                        quality = quality,
+                                    )
+                                    busyAction = null
+                                    if (playUrl == null || playUrl.urls.isEmpty()) {
+                                        Router.toast("读取直链失败")
+                                    } else {
+                                        linePicker = LinePicker(playUrl.urls)
                                     }
                                 }
-                                .padding(vertical = 12.dp),
-                            textAlign = TextAlign.Center,
+                            }
+                            .padding(vertical = 12.dp),
+                        textAlign = TextAlign.Center,
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    }
+
+    AppActionDialog(
+        show = linePicker != null,
+        title = "选择线路",
+        onDismiss = { linePicker = null },
+        dismissText = if (isMiuix) "取消" else null,
+    ) {
+        val picker = linePicker ?: lastLinePicker
+        if (picker != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                picker.urls.forEachIndexed { index, url ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(itemShape)
+                            .clickable {
+                                copyToClipboard(url)
+                                linePicker = null
+                                Router.toast("已复制直链")
+                            }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = "线路${index + 1}",
                             fontSize = 15.sp,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
+                        Text(
+                            text = url,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
-            },
-            confirmButton = {},
-        )
-    }
-
-    linePicker?.let { picker ->
-        AlertDialog(
-            onDismissRequest = { linePicker = null },
-            title = { Text("选择线路") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    picker.urls.forEachIndexed { index, url ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    copyToClipboard(url)
-                                    linePicker = null
-                                    Router.toast("已复制直链")
-                                }
-                                .padding(vertical = 8.dp),
-                        ) {
-                            Text(
-                                text = "线路${index + 1}",
-                                fontSize = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = url,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-        )
+            }
+        }
     }
 }
 

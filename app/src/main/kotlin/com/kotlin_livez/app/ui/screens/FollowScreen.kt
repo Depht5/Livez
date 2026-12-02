@@ -31,15 +31,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -65,19 +60,27 @@ import com.kotlin_livez.app.modules.follow_user.FollowGroupOption
 import com.kotlin_livez.app.modules.follow_user.FollowUserController
 import com.kotlin_livez.app.services.FollowService
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppConfirmDialog
+import com.kotlin_livez.app.ui.components.AppPullToRefresh
 import com.kotlin_livez.app.ui.components.CompactSearchBar
 import com.kotlin_livez.app.ui.components.EmptyHint
 import com.kotlin_livez.app.ui.components.NetImage
+import com.kotlin_livez.app.ui.components.adaptiveCapsuleShape
+import com.kotlin_livez.app.ui.components.adaptiveShape
 import com.kotlin_livez.app.ui.nav.LocalMainBottomOverlayPadding
 import com.kotlin_livez.app.ui.nav.liveRoomContainerSharedElement
 import com.kotlin_livez.app.ui.nav.liveRoomCoverSharedElement
 import com.kotlin_livez.app.ui.components.resolveLiveRoomGrid
+import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import com.kotlin_livez.app.ui.theme.cardContainerColor
 import com.kotlin_livez.app.ui.theme.imagePlaceholderColor
 import com.kotlin_livez.app.ui.theme.LiveIndicatorRed
 import com.kotlin_livez.app.ui.theme.LiveIndicatorIdleGray
 import com.kotlin_livez.core.model.FollowRefreshProgress
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.miuixShape
 
 /**
  * 关注用户页（Compose 版）—— 对应 Dart `follow_user_page.dart`，
@@ -145,8 +148,12 @@ fun FollowScreen(
 
     // 搜索关键字本地输入态；防抖语义对齐现版 TextWatcher：每次变更直接 setSearchKeyword
     var keyword by rememberSaveable { mutableStateOf("") }
-    // 取消关注确认框目标（长按行置位）
+    // 取消关注确认框目标（长按行置位）；另保留快照供 Miuix 退场弹性动画期间保持文案完整
     var pendingUnfollow by remember { mutableStateOf<FollowUser?>(null) }
+    var lastUnfollowTarget by remember { mutableStateOf<FollowUser?>(null) }
+    if (pendingUnfollow != null) {
+        lastUnfollowTarget = pendingUnfollow
+    }
 
     // 分组选项为控制器计算属性（**不得**在 controller 侧缓存——那会把按 followList 推导出的
     // 平台分组项冻结成陈旧列表）；改为在 UI 侧按其全部输入记忆化：
@@ -186,24 +193,15 @@ fun FollowScreen(
         // 刷新进度区（进度流在子组件内部收集，tick 只重组本区）
         RefreshProgressSection(followService = ServiceContainer.followService)
 
-        // 下拉刷新（对齐主页 PagedRoomGrid 模式，task player-icons-follow-ux）：
+        // 下拉刷新（双界面风格自适应：Miuix 走中文回弹 PullToRefresh，M3 走 PullToRefreshBox）：
         // isRefreshing 绑定 FollowService.updating（真实刷新态）；onRefresh 强制全量刷
         // 状态（refreshAllStatus 内部 force 绕过 30s 冷却）。仅列表区参与下拉，
         // 顶栏/分组条固定。
-        val pullState = rememberPullToRefreshState()
-        PullToRefreshBox(
+        AppPullToRefresh(
             isRefreshing = updating,
             onRefresh = { effectiveController.refreshAllStatus() },
-            state = pullState,
             modifier = Modifier.fillMaxSize(),
-            indicator = {
-                PullToRefreshDefaults.Indicator(
-                    isRefreshing = updating,
-                    state = pullState,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    color = LiveIndicatorRed,
-                )
-            },
+            indicatorColor = LiveIndicatorRed,
         ) {
             // 网格规格与首页同源（resolveLiveRoomGrid：列数/行高按视口宽度解析；
             // task 08-29-chat-pin-bubble-follow-grid：关注页排版改为首页同款卡片网格）
@@ -263,24 +261,20 @@ fun FollowScreen(
         }
     }
 
-    pendingUnfollow?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingUnfollow = null },
-            title = { Text(text = "取消关注") },
-            text = { Text(text = "确定取消关注「${target.userName}」吗？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingUnfollow = null
-                        effectiveController.removeItem(target)
-                    },
-                ) { Text(text = "取消关注", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingUnfollow = null }) { Text(text = "取消") }
-            },
-        )
-    }
+    AppConfirmDialog(
+        show = pendingUnfollow != null,
+        title = "取消关注",
+        message = "确定取消关注「${lastUnfollowTarget?.userName.orEmpty()}」吗？",
+        confirmText = "取消关注",
+        onConfirm = {
+            val target = pendingUnfollow
+            pendingUnfollow = null
+            if (target != null) {
+                effectiveController.removeItem(target)
+            }
+        },
+        onDismiss = { pendingUnfollow = null },
+    )
 }
 
 /** 点击进直播间：站点查表后走 Router.openLiveRoom（直播间 Batch 7 才迁路由）。 */
@@ -316,6 +310,7 @@ private fun FollowTopBar(
     onKeywordChange: (String) -> Unit,
     onRefreshAll: () -> Unit,
 ) {
+    val pillShape = adaptiveCapsuleShape()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -328,9 +323,7 @@ private fun FollowTopBar(
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier
-                // 先 clip 再 clickable（本任务）：分组切换与右侧「刷新」胶囊同为 14dp 圆角，
-                // 水波纹随圆角裁剪而非溢出为直角矩形
-                .clip(RoundedCornerShape(14.dp))
+                .clip(pillShape)
                 .clickable(onClick = onToggleMode)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         )
@@ -346,11 +339,10 @@ private fun FollowTopBar(
         Text(
             text = "刷新",
             fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.surface,
+            color = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
-                // 先 clip 再 background/clickable（本任务）：防胶囊水波纹溢出为直角矩形
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                .clip(pillShape)
+                .background(MaterialTheme.colorScheme.primary, pillShape)
                 .clickable(onClick = onRefreshAll)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         )
@@ -358,9 +350,7 @@ private fun FollowTopBar(
 }
 
 /**
- * 分组标签栏：横向滚动 chip 行（M3 token：选中 primary 底 surface 字、
- * 未选 surfaceContainerHigh 底 onSurfaceVariant 字，内边距 14/6、间距 8dp）。
- * 「全部」选项始终在首位；状态分组含 直播中/未开播，平台分组含各站点。
+ * 分组标签栏：横向滚动 chip 行（选中 primary 底 onPrimary 字、未选卡片容器底色）。
  */
 @Composable
 private fun TagChipBar(
@@ -368,6 +358,13 @@ private fun TagChipBar(
     selectedGroupId: String,
     onSelect: (FollowGroupOption) -> Unit,
 ) {
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    val chipShape = adaptiveCapsuleShape()
+    val unselectedBg = if (isMiuix) {
+        MiuixTheme.colorScheme.surfaceContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -381,13 +378,12 @@ private fun TagChipBar(
                 text = option.title,
                 fontSize = 13.sp,
                 fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                color = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
-                    // 先 clip 再 background/clickable（本任务）：防胶囊水波纹溢出为直角矩形
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(chipShape)
                     .background(
-                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        RoundedCornerShape(14.dp),
+                        if (selected) MaterialTheme.colorScheme.primary else unselectedBg,
+                        chipShape,
                     )
                     .clickable { onSelect(option) }
                     .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -434,11 +430,18 @@ private fun RefreshProgressSection(followService: FollowService) {
         exit = shrinkVertically() + fadeOut(),
     ) {
         if (display != null) {
+            val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+            val progressCardShape = adaptiveShape(if (isMiuix) 12.dp else 8.dp)
+            val progressCardBg = if (isMiuix) {
+                MiuixTheme.colorScheme.surfaceContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .background(progressCardBg, progressCardShape)
                     .padding(12.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -491,12 +494,13 @@ private fun FollowItemCard(
     modifier: Modifier = Modifier,
 ) {
     val site = Sites.allSites[item.siteId]
-    // 深色/纯黑主题下跳过 2dp 阴影（task 10-17-ui-power-and-recomposition-governance）：
-    // 与 LiveRoomCard / SubCategoryCard 同策略——深色底上阴影不可见却仍要录绘制指令。
+    // 卡片圆角与阴影策略对齐 LiveRoomCard：Miuix 走 12dp G2 圆角 + 浅色轻阴影，M3 维持 8dp 圆角。
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    val cardShape = if (isMiuix) miuixShape(12.dp) else RoundedCornerShape(8.dp)
     val cardShadow = if (LocalAppDarkTheme.current) {
         Modifier
     } else {
-        Modifier.shadow(elevation = 2.dp, shape = RoundedCornerShape(8.dp))
+        Modifier.shadow(elevation = if (isMiuix) 1.dp else 2.dp, shape = cardShape)
     }
     Column(
         modifier = Modifier
@@ -506,8 +510,8 @@ private fun FollowItemCard(
             // 圆角涟漪裁剪（本任务）：先 clip 再 background/combinedClickable，防长按/点击
             // 水波纹溢出圆角。clip 必须排在 `.shadow` **之后**：阴影画在自己的图层上，
             // 若 clip 在前会被同一圆角连阴影一起裁掉。
-            .clip(RoundedCornerShape(8.dp))
-            .background(cardContainerColor(), RoundedCornerShape(8.dp))
+            .clip(cardShape)
+            .background(cardContainerColor(), cardShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,

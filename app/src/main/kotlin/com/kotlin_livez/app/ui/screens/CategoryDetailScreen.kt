@@ -1,35 +1,22 @@
 package com.kotlin_livez.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kotlin_livez.app.app.Sites
 import com.kotlin_livez.app.modules.category.detail.CategoryDetailController
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.PagedRoomGrid
-import com.kotlin_livez.app.ui.theme.CustomIcons
 import com.kotlin_livez.core.model.LiveSubCategory
 
 /**
@@ -84,8 +71,8 @@ fun CategoryDetailScreen(
         onDispose { controller.dispose() }
     }
 
-    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding()) {
-        DetailTitleBar(title = categoryName.ifEmpty { "分类详情" }, onBack = onBack)
+    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        AppTopBar(title = categoryName.ifEmpty { "分类详情" }, onBack = onBack)
         PagedRoomGrid(
             listController = controller,
             gridState = remember { LazyGridState() },
@@ -101,47 +88,5 @@ fun CategoryDetailScreen(
             // 底部手势导航条安全区（结果网格即本页滚动容器；与设置页/账号页同款做法）
             modifier = Modifier.weight(1f).navigationBarsPadding(),
         )
-    }
-}
-
-/**
- * 顶部栏 —— 返回图标按钮（48dp 触控区 + 24dp [CustomIcons.Back]，与设置页等页面同款）
- * + 居中标题（16sp medium 单行省略）+ 右侧对称占位使标题居中。
- */
-@Composable
-private fun DetailTitleBar(title: String, onBack: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clickable(onClick = onBack),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = CustomIcons.Back,
-                contentDescription = "返回",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(24.dp),
-            )
-        }
-        Text(
-            text = title,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 12.dp),
-        )
-        // 右侧占位使标题居中（与返回按钮对称）
-        Box(modifier = Modifier.size(48.dp))
     }
 }

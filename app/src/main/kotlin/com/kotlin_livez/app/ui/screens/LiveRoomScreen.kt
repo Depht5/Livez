@@ -151,11 +151,15 @@ import com.kotlin_livez.app.ui.nav.clearSharedRoomIfMatch
 import com.kotlin_livez.app.ui.nav.activeSharedRoomSeed
 import com.kotlin_livez.app.ui.nav.liveRoomPairKey
 import com.kotlin_livez.app.ui.nav.LocalNavAnimatedVisibilityScope
+import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
 import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import com.kotlin_livez.app.ui.theme.appThemeResolvedDark
 import com.kotlin_livez.app.ui.theme.LiveIndicatorRed
 import com.kotlin_livez.app.ui.theme.LiveOrange
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.miuixShape
 import com.kotlin_livez.core.model.LiveMessage
 import com.kotlin_livez.core.model.LiveMessageType
 import com.kotlin_livez.core.model.LiveSuperChatMessage
@@ -790,10 +794,15 @@ fun LiveRoomScreen(
     // 全屏弹幕设置/直播设置右侧小窗打开时 BACK 仅关小窗（不退全屏/不退出直播间）。注册位置
     // 晚于上方两个 BackHandler：同组合内后注册的启用回调优先生效（task 08-29-nav-anim-danmu-panel）。
     // 直播设置小窗（task 08-31-live-room-menu-brightness-fix）与弹幕设置共用同一拦截条件。
-    // 竖屏时的 ModalBottomSheet 是独立窗口、自行拦截 BACK，无需此处处理。
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    // 全屏弹幕设置形态：Miuix 主题下与非全屏统一采用下方弹出菜单（WindowBottomSheet），
+    // Material 3 主题下保持右侧面板（DanmuSettingsSidePanel）。
+    val danmuUsesSidePanel = isFullScreen && !isMiuix
+
+    // 拦截返回键关闭内联右侧小窗；下方弹出菜单由独立窗口自行拦截 BACK，无需此处处理。
     BackHandler(
-        enabled = isFullScreen &&
-            (activeSheet == RoomSheet.DanmuSettings || activeSheet == RoomSheet.LiveSettings),
+        enabled = (danmuUsesSidePanel && activeSheet == RoomSheet.DanmuSettings) ||
+            (isFullScreen && activeSheet == RoomSheet.LiveSettings),
     ) {
         activeSheet = RoomSheet.None
     }
@@ -1285,7 +1294,7 @@ fun LiveRoomScreen(
             // 并不是 ColumnScope，故「被 ColumnScope 扩展遮蔽」的旧归因是注释漂移。
             // 本文件内的 AnimatedVisibility 全部保持全限定写法（勿改成 import 混用）。
             androidx.compose.animation.AnimatedVisibility(
-                visible = isFullScreen && activeSheet == RoomSheet.DanmuSettings,
+                visible = danmuUsesSidePanel && activeSheet == RoomSheet.DanmuSettings,
                 enter = slideInHorizontally(animationSpec = tween(200)) { fullX -> fullX },
                 exit = slideOutHorizontally(animationSpec = tween(200)) { fullX -> fullX },
             ) {
@@ -1712,9 +1721,8 @@ fun LiveRoomScreen(
             onDismiss = { activeSheet = RoomSheet.None },
         )
 
-        RoomSheet.DanmuSettings -> if (!isFullScreen) {
-            // 竖屏 = 底部弹窗；全屏形态由视频区内 AnimatedVisibility 右侧小窗渲染
-            //（见 PlayerControlsOverlay 之后）。守卫防止全屏/竖屏切换瞬间双渲染。
+        RoomSheet.DanmuSettings -> if (!danmuUsesSidePanel) {
+            // 非全屏（双风格）与 Miuix 全屏均采用下方弹出菜单；M3 全屏由视频区右侧小窗渲染。
             DanmuSettingsSheet(
                 // 传入当前弹幕层高度（px）：弹层据此计算「显示几行」动态上限；
                 // 全屏/竖屏状态不同 → 打开弹层时的上限不同（对齐原项目传 previewViewportHeight）
@@ -1998,18 +2006,26 @@ private fun ChatTabContent(
                         )
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                 ) {
+                    val isMiuixChat = LocalUiStyle.current == AppUiStyle.Miuix
+                    val isDarkChat = LocalAppDarkTheme.current
+                    val bubbleBg = if (isMiuixChat) {
+                        androidx.compose.ui.graphics.lerp(
+                            MiuixTheme.colorScheme.tertiaryContainer,
+                            MiuixTheme.colorScheme.primary,
+                            if (isDarkChat) 0.22f else 0.18f,
+                        )
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    }
+                    val bubbleShape = if (isMiuixChat) miuixShape(10.dp) else RoundedCornerShape(8.dp)
                     Text(
                         text = messageText,
                         fontSize = 14.sp,
-                        // 弹幕气泡：开启时加主题容器色圆角背景（与单选对话框选中药丸同源
-                        // primaryContainer alpha 0.7；无阴影，用户定标）；关闭为现状纯文本。
-                        // padding 外层为两模式一致的页边距，背景仅包裹文本内容（气泡状）。
+                        // 弹幕气泡：开启时加主题容器色圆角背景（Miuix 下加深色调提升与浅灰/深黑画布的对比度；
+                        // M3 保持 primaryContainer alpha 0.7）；关闭为现状纯文本。
                         modifier = if (danmuBubble) {
                             Modifier
-                                .background(
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                    RoundedCornerShape(8.dp),
-                                )
+                                .background(bubbleBg, bubbleShape)
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         } else {
                             Modifier

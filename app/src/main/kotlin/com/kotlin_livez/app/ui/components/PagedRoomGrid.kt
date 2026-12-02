@@ -15,13 +15,9 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -257,10 +253,9 @@ fun <T> PagedRoomGridCore(
         // 视口宽度优先来自 SitePagerTabs 下发的 Local（0 层 SubcomposeLayout），
         // 页外调用方（分类详情/关注）回退 BoxWithConstraints——见 ViewportWidthBox。
         val spec = resolveLiveRoomGrid(viewportWidthDp)
-        val pullState = rememberPullToRefreshState()
 
         // 下拉指示器自保（见 ui-compose.md 条目 19）：onRefresh 若因关键词为空 / 2s 冷却被 early-return，
-        // pageLoading 不产生 true→false 变化沿，M3 指示器会永久停在阈值位。用本地状态兜底，保证必定归位。
+        // pageLoading 不产生 true→false 变化沿，指示器会永久停在阈值位。用本地状态兜底，保证必定归位。
         var pullRefreshing by remember(listController) { mutableStateOf(false) }
         val refreshing = pageLoading || pullRefreshing
         LaunchedEffect(listController, pullRefreshing) {
@@ -275,25 +270,16 @@ fun <T> PagedRoomGridCore(
             pullRefreshing = false
         }
 
-        // 下拉刷新（对应 Dart RefreshIndicator / 现版 SwipeRefreshLayout）：
+        // 下拉刷新（双界面风格自适应：Miuix 走中文回弹 PullToRefresh，M3 走 PullToRefreshBox）：
         // isRefreshing 绑定「控制器加载状态 + 本地自保状态」，刷完自动收起
-        PullToRefreshBox(
+        AppPullToRefresh(
             isRefreshing = refreshing,
             onRefresh = {
                 pullRefreshing = true
                 listController.refreshData()
             },
-            state = pullState,
             modifier = Modifier.fillMaxSize(),
-            // 刷新指示器颜色对齐现版 setColorSchemeColors(#3498DB)
-            indicator = {
-                PullToRefreshDefaults.Indicator(
-                    isRefreshing = refreshing,
-                    state = pullState,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    color = indicatorColor,
-                )
-            },
+            indicatorColor = indicatorColor,
         ) {
             // ===== 网格常驻 + 三态覆盖层（Phase 2.3 真机回归修正：撤销四态 Crossfade）=====
             // 这里曾把「首屏加载态 ↔ 内容/空态/错误态」做成整块 Crossfade；真机上导致首页
@@ -367,7 +353,7 @@ fun <T> PagedRoomGridCore(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(color = indicatorColor)
+                        AppLoadingIndicator(color = indicatorColor)
                     }
 
                     // 未开始请求（搜索页无关键词 / 会话未开始）：三态全不命中时显式占位，

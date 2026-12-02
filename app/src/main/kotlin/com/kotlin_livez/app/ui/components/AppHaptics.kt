@@ -11,6 +11,17 @@ import android.os.VibratorManager
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+
+/**
+ * 空实现 [HapticFeedback]：用于屏蔽第三方组件（如 Miuix `Switch`/`SuperSwitch`）内置的
+ * Compose 语义触感，改由 [AppHaptics] 统一通过硬件原语输出，确保 Miuix 与 Material 3
+ * 两套界面风格的开关/滑条震动反馈手感完全一致且不发生双震。
+ */
+internal val NoOpHapticFeedback: HapticFeedback = object : HapticFeedback {
+    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
+}
 
 /**
  * 线性马达触感反馈工具（task 12-02-live-room-settings-layout-haptics，方案 A）。

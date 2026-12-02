@@ -1,6 +1,7 @@
 package com.kotlin_livez.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -26,7 +27,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.miuixCapsuleShape
 
 /**
  * M3 胶囊搜索框（共享组件）—— task 10-17-ui-material3-details-and-redesign。
@@ -58,12 +63,26 @@ fun CompactSearchBar(
     modifier: Modifier = Modifier,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    val barShape = if (isMiuix) miuixCapsuleShape() else RoundedCornerShape(19.dp)
+    val barBg = if (isMiuix) {
+        MiuixTheme.colorScheme.surfaceContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
     Row(
         modifier = modifier
             .heightIn(min = 38.dp)
             // 先 clip 再 background/clickable 的同一口径：胶囊底色被圆角裁剪
-            .clip(RoundedCornerShape(19.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(barShape)
+            .background(barBg)
+            .then(
+                if (isMiuix) {
+                    Modifier.border(0.5.dp, MiuixTheme.colorScheme.dividerLine, barShape)
+                } else {
+                    Modifier
+                },
+            )
             // 右内边距只留 4dp：清空按钮自带 36dp 触控区，视觉边距由它贡献（见下方按钮），
             // 无按钮时输入框自身的 8dp 内边距仍让文字距右缘 12dp。
             .padding(start = 12.dp, end = 4.dp),

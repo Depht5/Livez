@@ -18,6 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kotlin_livez.app.services.SyncProgress
+import com.kotlin_livez.app.ui.theme.AppUiStyle
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 同步进度框内容 —— 对应 Dart `_SyncProgressDialogBody`
@@ -28,11 +31,12 @@ import com.kotlin_livez.app.services.SyncProgress
  */
 @Composable
 fun SyncProgressDialogUi(progress: SyncProgress, modifier: Modifier = Modifier) {
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     val progressText = if (progress.total > 0) "${progress.current}/${progress.total}" else "--/--"
     Surface(
         modifier = modifier.width(320.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
+        shape = adaptiveShape(if (isMiuix) 20.dp else 12.dp),
+        color = if (isMiuix) MiuixTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
     ) {
         Column(modifier = Modifier.padding(24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

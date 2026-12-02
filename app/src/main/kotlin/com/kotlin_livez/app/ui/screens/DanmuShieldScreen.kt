@@ -53,11 +53,18 @@ import com.kotlin_livez.app.app.Sites
 import com.kotlin_livez.app.app.controller.AppSettingsController
 import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppConfirmDialog
+import com.kotlin_livez.app.ui.components.AppPrimaryButton
+import com.kotlin_livez.app.ui.components.AppTextField
+import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SettingSectionTitle
 import com.kotlin_livez.app.ui.components.SettingSwitchRow
 import com.kotlin_livez.app.ui.components.performSettingClickHaptic
+import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 弹幕屏蔽管理页（Compose 版）—— 对应 Dart `danmu_shield_page.dart`，注册为 "danmu_shield" 路由。
@@ -135,36 +142,9 @@ fun DanmuShieldScreen(
             .background(MaterialTheme.colorScheme.surface)
             // 拦截全部触摸穿透：当本页作为直播间上层全屏覆盖页展示时，底层播放器保持存活，
             // 此处阻断点击/滑动手势落到下层播放控制或手势区（不影响页内子控件交互与滚动）。
-            .pointerInput(Unit) {}
-            .statusBarsPadding(),
+            .pointerInput(Unit) {},
     ) {
-        // M3 顶栏：返回 + 标题（与设置页/关于页同规格）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clickable(onClick = onBack),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = CustomIcons.Back,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Text(
-                text = "弹幕屏蔽管理",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+        AppTopBar(title = "弹幕屏蔽管理", onBack = onBack)
 
         // 滚动内容区：合并底部导航栏与软键盘 inset，避免弹出输入法时底部叠加双倍留白
         Column(
@@ -215,17 +195,16 @@ fun DanmuShieldScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        OutlinedTextField(
+                        AppTextField(
                             value = keywordInput,
                             onValueChange = { keywordInput = it },
-                            placeholder = { Text(text = "输入要屏蔽的关键词", fontSize = 14.sp) },
+                            placeholder = "输入要屏蔽的关键词",
                             singleLine = true,
-                            shape = RoundedCornerShape(8.dp),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { addKeyword() }),
                             modifier = Modifier.weight(1f),
                         )
-                        FilledTonalButton(
+                        AppPrimaryButton(
                             onClick = {
                                 view.performSettingClickHaptic()
                                 addKeyword()
@@ -322,17 +301,16 @@ fun DanmuShieldScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        OutlinedTextField(
+                        AppTextField(
                             value = userInput,
                             onValueChange = { userInput = it },
-                            placeholder = { Text(text = "输入要屏蔽的用户名", fontSize = 14.sp) },
+                            placeholder = "输入要屏蔽的用户名",
                             singleLine = true,
-                            shape = RoundedCornerShape(8.dp),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { addUser() }),
                             modifier = Modifier.weight(1f),
                         )
-                        FilledTonalButton(
+                        AppPrimaryButton(
                             onClick = {
                                 view.performSettingClickHaptic()
                                 addUser()
@@ -401,48 +379,34 @@ fun DanmuShieldScreen(
         }
     }
 
-    if (showClearKeywordsDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearKeywordsDialog = false },
-            title = { Text("清空关键词") },
-            text = { Text("确定要清空全部屏蔽关键词吗？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showClearKeywordsDialog = false
-                        settings.clearKeywordShieldList()
-                        Router.toast("已清空屏蔽关键词")
-                    },
-                ) { Text("清空") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearKeywordsDialog = false }) { Text("取消") }
-            },
-        )
-    }
+    AppConfirmDialog(
+        show = showClearKeywordsDialog,
+        title = "清空关键词",
+        message = "确定要清空全部屏蔽关键词吗？",
+        confirmText = "清空",
+        onConfirm = {
+            showClearKeywordsDialog = false
+            settings.clearKeywordShieldList()
+            Router.toast("已清空屏蔽关键词")
+        },
+        onDismiss = { showClearKeywordsDialog = false },
+    )
 
-    if (showClearUsersDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearUsersDialog = false },
-            title = { Text("清空屏蔽用户") },
-            text = { Text("确定要清空「$currentSiteLabel」分组的屏蔽用户吗？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showClearUsersDialog = false
-                        settings.clearUserShieldList(siteId = selectedSiteId)
-                        Router.toast("已清空「$currentSiteLabel」分组")
-                    },
-                ) { Text("清空") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearUsersDialog = false }) { Text("取消") }
-            },
-        )
-    }
+    AppConfirmDialog(
+        show = showClearUsersDialog,
+        title = "清空屏蔽用户",
+        message = "确定要清空「$currentSiteLabel」分组的屏蔽用户吗？",
+        confirmText = "清空",
+        onConfirm = {
+            showClearUsersDialog = false
+            settings.clearUserShieldList(siteId = selectedSiteId)
+            Router.toast("已清空「$currentSiteLabel」分组")
+        },
+        onDismiss = { showClearUsersDialog = false },
+    )
 }
 
-/** 分组标题 + 右侧轻量操作按钮（与 [SettingSectionTitle] 左缩进与配色对齐）。 */
+/** 分组标题 + 右侧轻量操作按钮（Miuix 对齐 SmallTitle，M3 对齐 SettingSectionTitle）。 */
 @Composable
 private fun SectionHeaderWithAction(
     title: String,
@@ -450,16 +414,27 @@ private fun SectionHeaderWithAction(
     onAction: () -> Unit,
 ) {
     val view = LocalView.current
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 28.dp, top = 14.dp, end = 12.dp, bottom = 4.dp),
+            .padding(
+                start = 28.dp,
+                top = if (isMiuix) 8.dp else 14.dp,
+                end = 12.dp,
+                bottom = if (isMiuix) 8.dp else 4.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = title,
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.primary,
+            fontSize = if (isMiuix) 14.sp else 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isMiuix) {
+                MiuixTheme.colorScheme.onBackgroundVariant
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
             modifier = Modifier.weight(1f),
         )
         if (actionLabel != null) {

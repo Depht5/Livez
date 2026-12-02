@@ -12,16 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -37,12 +30,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kotlin_livez.app.models.SyncClientInfoModel
 import com.kotlin_livez.app.modules.sync.local_sync.SyncClientRequest
 import com.kotlin_livez.app.modules.sync.local_sync.SyncDataType
@@ -51,13 +44,19 @@ import com.kotlin_livez.app.services.SyncClient
 import com.kotlin_livez.app.services.SyncProgress
 import com.kotlin_livez.app.services.SyncService
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppActionDialog
+import com.kotlin_livez.app.ui.components.AppLoadingIndicator
+import com.kotlin_livez.app.ui.components.AppPrimaryButton
+import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SyncDeviceRow
 import com.kotlin_livez.app.ui.components.SyncProgressDialogUi
 import com.kotlin_livez.app.ui.components.performSettingClickHaptic
-import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.theme.AppUiStyle
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Checkbox as MiuixCheckbox
 
 /**
  * 同步设备页 —— 对应 Dart `sync_device_page.dart`，task 10-25-lan-sync-batch-ui 起重构为
@@ -152,40 +151,9 @@ fun SyncDeviceScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding(),
+            .background(MaterialTheme.colorScheme.surface),
     ) {
-        // 顶栏：返回 + 居中标题「同步」（与 LocalSyncScreen 同款结构）
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clickable { onBack() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = CustomIcons.Back,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Text(
-                text = "同步",
-                fontSize = 18.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 12.dp),
-            )
-            // 右侧占位使标题居中（与返回按钮对称）
-            Box(modifier = Modifier.size(48.dp))
-        }
+        AppTopBar(title = "同步", onBack = onBack)
 
         val currentInfo = info
         val currentController = controller
@@ -208,7 +176,7 @@ fun SyncDeviceScreen(
                             TextButton(onClick = { retryKey++ }) { Text(text = "重试") }
                         }
                     } else {
-                        CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                        AppLoadingIndicator(size = 32.dp)
                     }
                 }
             }
@@ -233,25 +201,21 @@ fun SyncDeviceScreen(
                     Spacer(modifier = Modifier.padding(12.dp))
 
                     // 方向按钮：左发送（本机 → 对端）/ 右拉取（对端 → 本机）。
-                    // 水平边距 12dp 对齐 SettingGroupCard 的卡片外边距（用户反馈：
-                    // 按钮通栏过宽，左右边缘应与上下卡片的阴影对齐）
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Button(
+                        AppPrimaryButton(
                             onClick = { startTransfer(isPush = true) },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(46.dp),
-                            shape = RoundedCornerShape(12.dp),
                         ) { Text(text = "发送配置") }
-                        Button(
+                        AppPrimaryButton(
                             onClick = { startTransfer(isPush = false) },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(46.dp),
-                            shape = RoundedCornerShape(12.dp),
                         ) { Text(text = "同步配置") }
                     }
 
@@ -284,40 +248,32 @@ fun SyncDeviceScreen(
         }
     }
 
-    // 覆盖确认（一次选择应用于整批）。点空白/返回 = 取消本次传输（用户决策
-    // task 10-25-overlay-dialog-cancel：原实现点外视同「不覆盖」继续同步，改为直接关闭不传输；
-    // 有意偏离 Dart showOverlayDialog 的返回关闭=不覆盖语义）——只有明确点「覆盖/不覆盖」才执行
-    overlayAction?.let { action ->
-        AlertDialog(
-            onDismissRequest = {
-                overlayAction = null
+    // 覆盖确认（一次选择应用于整批）：点空白/返回 = 取消不传输；明确点「覆盖/不覆盖」才执行
+    AppActionDialog(
+        show = overlayAction != null,
+        title = "数据覆盖",
+        onDismiss = { overlayAction = null },
+        confirmText = "覆盖",
+        onConfirm = {
+            val action = overlayAction
+            overlayAction = null
+            action?.invoke(true)
+        },
+        dismissText = "不覆盖",
+        onDismissAction = {
+            val action = overlayAction
+            overlayAction = null
+            action?.invoke(false)
+        },
+    ) {
+        Text(
+            text = if (overlayIsPush) {
+                "是否覆盖对方设备上的同类数据？选择“不覆盖”会合并同步。"
+            } else {
+                "是否覆盖本机上的同类数据？选择“不覆盖”会合并同步。"
             },
-            title = { Text(text = "数据覆盖") },
-            text = {
-                Text(
-                    text = if (overlayIsPush) {
-                        "是否覆盖对方设备上的同类数据？选择“不覆盖”会合并同步。"
-                    } else {
-                        "是否覆盖本机上的同类数据？选择“不覆盖”会合并同步。"
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        overlayAction = null
-                        action(true)
-                    },
-                ) { Text(text = "覆盖") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        overlayAction = null
-                        action(false)
-                    },
-                ) { Text(text = "不覆盖") }
-            },
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
@@ -334,10 +290,8 @@ fun SyncDeviceScreen(
 }
 
 /**
- * 同步数据多选行：左侧 M3 [RadioButton] 圆圈（与设置页选项弹窗同款，onClick=null、
- * 点击由整行处理）+ 标题；不做整行药丸高亮（用户决策 task 10-25-lan-sync-batch-ui
- * 第一轮反馈：仅取设置弹窗的圆圈样式）。[enabled] = false 时整行置灰不可点
- * （「全部数据」选中时的其余选项）。
+ * 同步数据多选行：Miuix 下用圆润 [MiuixCheckbox]，M3 下维持圆圈 [RadioButton]；
+ * [enabled] = false 时整行置灰不可点（「全部数据」选中时的其余选项）。
  */
 @Composable
 private fun SyncOptionRow(
@@ -347,6 +301,7 @@ private fun SyncOptionRow(
     onToggle: () -> Unit,
 ) {
     val view = LocalView.current
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     val contentColor = if (enabled) {
         MaterialTheme.colorScheme.onSurface
     } else {
@@ -362,11 +317,19 @@ private fun SyncOptionRow(
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(
-            selected = checked,
-            onClick = null,
-            enabled = enabled,
-        )
+        if (isMiuix) {
+            MiuixCheckbox(
+                state = ToggleableState(checked),
+                onClick = null,
+                enabled = enabled,
+            )
+        } else {
+            RadioButton(
+                selected = checked,
+                onClick = null,
+                enabled = enabled,
+            )
+        }
         Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = title,

@@ -256,6 +256,7 @@ fun AppConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     dismissText: String = "取消",
+    confirmEnabled: Boolean = true,
 ) {
     if (LocalUiStyle.current == AppUiStyle.Miuix) {
         WindowDialog(
@@ -276,6 +277,7 @@ fun AppConfirmDialog(
                 MiuixTextButton(
                     text = confirmText,
                     onClick = onConfirm,
+                    enabled = confirmEnabled,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                 )
@@ -290,10 +292,88 @@ fun AppConfirmDialog(
         title = { Text(text = title) },
         text = { Text(text = message) },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text(text = confirmText) }
+            TextButton(onClick = onConfirm, enabled = confirmEnabled) { Text(text = confirmText) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(text = dismissText) }
+        },
+    )
+}
+
+/**
+ * 自定义正文对话框（支持可选主/次按钮、按钮启用态与自定义正文槽）：
+ * 适用于更新详情、Cookie 输入、同步进度、直播间菜单等富内容弹窗。
+ */
+@Composable
+fun AppActionDialog(
+    show: Boolean,
+    title: String,
+    onDismiss: () -> Unit,
+    confirmText: String? = null,
+    onConfirm: (() -> Unit)? = null,
+    confirmEnabled: Boolean = true,
+    dismissText: String? = null,
+    onDismissAction: (() -> Unit)? = null,
+    dismissOnOutside: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val hasConfirm = !confirmText.isNullOrEmpty() && onConfirm != null
+    val hasDismiss = !dismissText.isNullOrEmpty()
+    val dismissClick = onDismissAction ?: onDismiss
+
+    if (LocalUiStyle.current == AppUiStyle.Miuix) {
+        WindowDialog(
+            show = show,
+            title = title,
+            onDismissRequest = if (dismissOnOutside) onDismiss else null,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth(), content = content)
+            if (hasConfirm || hasDismiss) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (hasDismiss) {
+                        MiuixTextButton(
+                            text = dismissText,
+                            onClick = dismissClick,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (hasConfirm) {
+                        MiuixTextButton(
+                            text = confirmText,
+                            onClick = onConfirm,
+                            enabled = confirmEnabled,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    if (!show) return
+    AlertDialog(
+        onDismissRequest = if (dismissOnOutside) onDismiss else ({}),
+        title = { Text(text = title) },
+        text = { Column(modifier = Modifier.fillMaxWidth(), content = content) },
+        confirmButton = {
+            if (hasConfirm) {
+                TextButton(onClick = onConfirm, enabled = confirmEnabled) {
+                    Text(text = confirmText)
+                }
+            }
+        },
+        dismissButton = {
+            if (hasDismiss) {
+                TextButton(onClick = dismissClick) {
+                    Text(text = dismissText)
+                }
+            }
         },
     )
 }

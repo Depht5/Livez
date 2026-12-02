@@ -12,18 +12,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +30,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,10 +42,15 @@ import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.app.models.History
 import com.kotlin_livez.app.modules.mine.history.HistoryController
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppConfirmDialog
+import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.EmptyHint
 import com.kotlin_livez.app.ui.components.NetImage
-import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.components.adaptiveCapsuleShape
+import com.kotlin_livez.app.ui.theme.AppUiStyle
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 观看历史页（Compose 版）—— 对应 Dart `history_page.dart`，
@@ -80,19 +83,48 @@ fun HistoryScreen(modifier: Modifier = Modifier) {
     val pageEmpty by controller.pageEmpty.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
 
-    // 清空确认 / 单条删除确认对话框状态
+    // 清空确认 / 单条删除确认对话框状态（保留目标快照供 Miuix 退场动画期间文案完整）
     var showClearDialog by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<History?>(null) }
+    var lastDeleteTarget by remember { mutableStateOf<History?>(null) }
+    if (pendingDelete != null) {
+        lastDeleteTarget = pendingDelete
+    }
 
     // 首次进入加载（对齐原 Activity onCreate 的 controller.loadData()）
     LaunchedEffect(controller) {
         controller.loadData()
     }
 
-    // 根背景用 surface（task 10-17-ui-material3-details-and-redesign）：
-    // 原 surfaceContainerLow 会在状态栏延伸区露出灰色断层（与顶栏白条不一致）。
-    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding()) {
-        HistoryTitleBar(onClear = { showClearDialog = true })
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        AppTopBar(
+            title = "观看历史",
+            onBack = { Router.back() },
+            actions = {
+                if (isMiuix) {
+                    Text(
+                        text = "清空",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .clip(adaptiveCapsuleShape())
+                            .clickable { showClearDialog = true }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                } else {
+                    Button(
+                        onClick = { showClearDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(end = 12.dp),
+                    ) {
+                        Text(text = "清空", fontSize = 13.sp)
+                    }
+                }
+            },
+        )
 
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
@@ -134,7 +166,15 @@ fun HistoryScreen(modifier: Modifier = Modifier) {
                             onLongClick = { pendingDelete = item },
                         )
                         if (index < list.lastIndex) {
-                            HorizontalDivider()
+                            if (isMiuix) {
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = MiuixTheme.colorScheme.dividerLine,
+                                    modifier = Modifier.padding(start = 72.dp),
+                                )
+                            } else {
+                                HorizontalDivider()
+                            }
                         }
                     }
                 }
@@ -148,88 +188,32 @@ fun HistoryScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    if (showClearDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            title = { Text(text = "清空观看历史") },
-            text = { Text(text = "确定要清空所有观看历史吗？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showClearDialog = false
-                        coroutineScope.launch { controller.clean() }
-                    },
-                    // 破坏性动作统一 error 色（task 10-17，与「取消关注」同口径）
-                ) { Text(text = "清空", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) { Text(text = "取消") }
-            },
-        )
-    }
+    AppConfirmDialog(
+        show = showClearDialog,
+        title = "清空观看历史",
+        message = "确定要清空所有观看历史吗？",
+        confirmText = "清空",
+        onConfirm = {
+            showClearDialog = false
+            coroutineScope.launch { controller.clean() }
+        },
+        onDismiss = { showClearDialog = false },
+    )
 
-    pendingDelete?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text(text = "删除记录") },
-            text = { Text(text = "确定要删除「${target.userName}」的观看记录吗？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDelete = null
-                        coroutineScope.launch { controller.removeItem(target) }
-                    },
-                    // 破坏性动作统一 error 色（task 10-17）
-                ) { Text(text = "删除", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text(text = "取消") }
-            },
-        )
-    }
-}
-
-/**
- * 标题栏：surface 底、上下 4dp、右 16dp；48dp 返回按钮 + 标题 18sp onSurface
- * 占满剩余宽度 + error 底「清空」按钮（task 10-17：顶栏补齐标准返回按钮）。
- */
-@Composable
-private fun HistoryTitleBar(onClear: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(top = 4.dp, end = 16.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // 标准 48dp 返回按钮（与本 App 设置页/账号页同款写法）
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clickable { Router.back() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = CustomIcons.Back,
-                contentDescription = "返回",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(24.dp),
-            )
-        }
-        Text(
-            text = "观看历史",
-            fontSize = 18.sp,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Button(
-            onClick = onClear,
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-        ) {
-            Text(text = "清空", fontSize = 13.sp)
-        }
-    }
+    AppConfirmDialog(
+        show = pendingDelete != null,
+        title = "删除记录",
+        message = "确定要删除「${lastDeleteTarget?.userName.orEmpty()}」的观看记录吗？",
+        confirmText = "删除",
+        onConfirm = {
+            val target = pendingDelete
+            pendingDelete = null
+            if (target != null) {
+                coroutineScope.launch { controller.removeItem(target) }
+            }
+        },
+        onDismiss = { pendingDelete = null },
+    )
 }
 
 /**

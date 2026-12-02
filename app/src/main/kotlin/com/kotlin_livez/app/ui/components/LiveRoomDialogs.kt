@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -48,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -66,6 +68,7 @@ import com.kotlin_livez.app.ui.theme.CustomIcons
 import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import com.kotlin_livez.core.model.LiveMessage
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
+import top.yukonga.miuix.kmp.basic.SliderDefaults as MiuixSliderDefaults
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.theme.miuixShape
 import com.kotlin_livez.core.model.LiveMessageType
@@ -140,29 +143,32 @@ fun RoomMenuDialog(
     onDismiss: () -> Unit,
 ) {
     val view = LocalView.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = "直播间菜单", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface) },
-        confirmButton = {},
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                items.forEach { action ->
-                    Text(
-                        text = action.label,
-                        fontSize = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                view.performSettingClickHaptic()
-                                onAction(action)
-                            }
-                            .padding(vertical = 12.dp),
-                    )
-                }
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    val itemShape = adaptiveShape(10.dp)
+    AppActionDialog(
+        show = true,
+        title = "直播间菜单",
+        onDismiss = onDismiss,
+        dismissText = if (isMiuix) "取消" else null,
+    ) {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            items.forEach { action ->
+                Text(
+                    text = action.label,
+                    fontSize = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(itemShape)
+                        .clickable {
+                            view.performSettingClickHaptic()
+                            onAction(action)
+                        }
+                        .padding(horizontal = if (isMiuix) 8.dp else 0.dp, vertical = 12.dp),
+                )
             }
-        },
-    )
+        }
+    }
 }
 
 /* ---------- 播放信息 ---------- */
@@ -366,38 +372,21 @@ fun QualityDialog(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val view = LocalView.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = "清晰度", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface) },
-        confirmButton = {},
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                names.forEachIndexed { index, name ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                view.performSettingClickHaptic()
-                                onSelect(index)
-                            }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = index == checkedIndex, onClick = null)
-                        Text(text = name, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
-                    }
-                }
-            }
-        },
+    val values = remember(names) { names.indices.map { it.toString() } }
+    AppSingleChoiceDialog(
+        show = true,
+        title = "清晰度",
+        labels = names,
+        values = values,
+        selectedValue = checkedIndex.toString(),
+        onSelect = { it.toIntOrNull()?.let(onSelect) },
+        onDismiss = onDismiss,
     )
 }
 
 /**
  * 播放线路选择：标签「线路1..N」（等价旧 showPlayUrlsSheet）；
  * 空列表由宿主拦截（toast「暂无播放线路」后不打开）。
- * 列表区限高 360dp + 可滚动（task 10-17-ui-material3-details-and-redesign）：
- * 部分平台（如斗鱼）线路数可达十几条，线数多时弹窗会被撑满屏高。
  */
 @Composable
 fun LineDialog(
@@ -406,34 +395,16 @@ fun LineDialog(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val view = LocalView.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = "播放线路", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface) },
-        confirmButton = {},
-        text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                repeat(count) { index ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                view.performSettingClickHaptic()
-                                onSelect(index)
-                            }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = index == checkedIndex, onClick = null)
-                        Text(text = "线路${index + 1}", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
-                    }
-                }
-            }
-        },
+    val labels = remember(count) { List(count) { "线路${it + 1}" } }
+    val values = remember(count) { List(count) { it.toString() } }
+    AppSingleChoiceDialog(
+        show = true,
+        title = "播放线路",
+        labels = labels,
+        values = values,
+        selectedValue = checkedIndex.toString(),
+        onSelect = { it.toIntOrNull()?.let(onSelect) },
+        onDismiss = onDismiss,
     )
 }
 
@@ -447,19 +418,27 @@ private val FONT_WEIGHT_LABELS = listOf("极细", "很细", "细", "正常", "�
  * 全屏时由 LiveRoomScreen 改挂 [DanmuSettingsSidePanel]（右侧小窗，对齐原项目
  * showRightDialog），两者共用 [DanmuSettingsRows]。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DanmuSettingsSheet(
     onDismiss: () -> Unit,
     viewportHeight: Float = 0f,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    AppModalBottomSheet(
+        show = true,
+        onDismiss = onDismiss,
+        title = if (isMiuix) "弹幕设置" else null,
+    ) {
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                .padding(
+                    start = if (isMiuix) 4.dp else 20.dp,
+                    end = if (isMiuix) 4.dp else 20.dp,
+                    bottom = 24.dp,
+                ),
         ) {
-            SheetTitle(text = "弹幕设置")
+            if (!isMiuix) SheetTitle(text = "弹幕设置")
             DanmuSettingsRows(viewportHeight)
         }
     }
@@ -794,7 +773,8 @@ internal fun LiveSettingsRows(
         ) {
             Text(
                 text = "退出时长",
-                fontSize = if (inCard) 15.sp else 14.sp,
+                fontSize = if (inCard) 16.sp else 14.sp,
+                fontWeight = if (inCard) FontWeight.Medium else FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
@@ -804,18 +784,22 @@ internal fun LiveSettingsRows(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        // 连续量滑条（Miuix 走圆润厚轨滑杆，M3 保持无刻度光条）
+        // 连续量滑条（Miuix 走圆润厚轨滑杆，M3 保持无刻度光条；双风格共用统一线性马达触感）
         if (LocalUiStyle.current == AppUiStyle.Miuix) {
             Spacer(modifier = Modifier.height(6.dp))
             MiuixSlider(
                 value = currentMinutes.toFloat(),
                 onValueChange = { v ->
                     val m = v.roundToInt().coerceIn(5, 180)
+                    if (m != currentMinutes) {
+                        view.performSettingSliderHaptic()
+                    }
                     settings.setRoomAutoExitDuration(m)
                     settings.setAutoExitDuration(m)
                     controller.setAutoExitMinutes(m)
                 },
                 valueRange = 5f..180f,
+                hapticEffect = MiuixSliderDefaults.SliderHapticEffect.None,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -848,15 +832,25 @@ internal fun LiveSettingsRows(
 }
 
 /** 直播设置（竖屏底部弹窗）：壳层 + 标题 + 共用行内容。全屏时由 LiveRoomScreen 挂 [LiveSettingsSidePanel]。 */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveSettingsSheet(
     controller: LiveRoomController,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
-            SheetTitle(text = "直播设置")
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    AppModalBottomSheet(
+        show = true,
+        onDismiss = onDismiss,
+        title = if (isMiuix) "直播设置" else null,
+    ) {
+        Column(
+            modifier = Modifier.padding(
+                start = if (isMiuix) 4.dp else 20.dp,
+                end = if (isMiuix) 4.dp else 20.dp,
+                bottom = 24.dp,
+            ),
+        ) {
+            if (!isMiuix) SheetTitle(text = "直播设置")
             LiveSettingsRows(controller)
         }
     }
@@ -905,7 +899,7 @@ private fun SheetSwitchRow(
                 value = checked,
                 role = Role.Switch,
                 onValueChange = { next ->
-                    if (!isMiuix) view.performSettingToggleHaptic(next)
+                    view.performSettingToggleHaptic(next)
                     onChange(next)
                 },
             )
@@ -919,10 +913,12 @@ private fun SheetSwitchRow(
             modifier = Modifier.weight(1f),
         )
         if (isMiuix) {
-            MiuixSwitch(
-                checked = checked,
-                onCheckedChange = null,
-            )
+            CompositionLocalProvider(LocalHapticFeedback provides NoOpHapticFeedback) {
+                MiuixSwitch(
+                    checked = checked,
+                    onCheckedChange = null,
+                )
+            }
         } else {
             Switch(
                 checked = checked,
@@ -967,7 +963,8 @@ private fun SheetSliderRow(
         ) {
             Text(
                 text = label,
-                fontSize = if (inCard) 15.sp else 14.sp,
+                fontSize = if (inCard) 16.sp else 14.sp,
+                fontWeight = if (inCard) FontWeight.Medium else FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
@@ -979,10 +976,14 @@ private fun SheetSliderRow(
                 value = value.toFloat().coerceIn(min.toFloat(), max.toFloat()),
                 onValueChange = { v ->
                     val next = v.roundToInt().coerceIn(min, max)
+                    if (next != value) {
+                        view.performSettingSliderHaptic()
+                    }
                     onChange(next)
                 },
                 valueRange = min.toFloat()..max.toFloat(),
                 steps = if (showTickDots) (steps ?: (max - min - 1)).coerceAtLeast(0) else 0,
+                hapticEffect = MiuixSliderDefaults.SliderHapticEffect.None,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(modifier = Modifier.height(6.dp))

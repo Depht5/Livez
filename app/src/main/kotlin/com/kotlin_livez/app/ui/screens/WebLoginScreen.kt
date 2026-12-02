@@ -11,7 +11,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,28 +18,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kotlin_livez.app.modules.mine.account.bilibili.BiliBiliWebLoginController
 import com.kotlin_livez.app.modules.mine.account.douyin.DouyinWebLoginController
 import com.kotlin_livez.app.ui.Router
-import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.components.AppTopBar
 
 /**
  * 网页登录页（Compose 版）—— 对应 Dart `web_login_page.dart`（B 站/抖音复用），
@@ -212,35 +204,12 @@ fun WebLoginScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // M3 顶栏：标题居中 + 左上角返回（从账号管理跳入，需明确可返回）
-        Box(
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = if (siteId == "douyin") "登录抖音账号" else "登录哔哩哔哩账号",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .size(48.dp)
-                    .clickable { onBack() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = CustomIcons.Back,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-        }
+        AppTopBar(
+            title = if (siteId == "douyin") "登录抖音账号" else "登录哔哩哔哩账号",
+            onBack = onBack,
+        )
 
         // 顶部进度条：3dp 高度恒定占位；只在 1..99 期间画填充，加载结束即消失
         Box(modifier = Modifier.fillMaxWidth().height(3.dp)) {

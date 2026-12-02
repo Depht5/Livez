@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +41,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.app.services.UpdateService
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.theme.AppUiStyle
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import java.util.Locale
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 更新相关的全局宿主（task 10-21-settings-about-update-check），挂载在 `MainActivity` 的
@@ -146,11 +148,12 @@ private fun UpdateAvailableDialog(
     onDownload: () -> Unit,
     onIgnore: () -> Unit,
 ) {
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     Dialog(onDismissRequest = onIgnore) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
+            shape = adaptiveShape(if (isMiuix) 24.dp else 28.dp),
+            color = if (isMiuix) MiuixTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = if (isMiuix) 0.dp else 6.dp,
         ) {
             Column(modifier = Modifier.padding(24.dp)) {
                 Text(
@@ -169,15 +172,26 @@ private fun UpdateAvailableDialog(
                         .verticalScroll(rememberScrollState()),
                 )
                 Spacer(Modifier.height(20.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onDownload,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("下载并安装") }
-                    TextButton(
-                        onClick = onIgnore,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("忽略") }
+                Row(horizontalArrangement = Arrangement.spacedBy(if (isMiuix) 12.dp else 8.dp)) {
+                    if (isMiuix) {
+                        AppPrimaryButton(
+                            onClick = onDownload,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("下载并安装") }
+                        AppSecondaryButton(
+                            onClick = onIgnore,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("忽略") }
+                    } else {
+                        Button(
+                            onClick = onDownload,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("下载并安装") }
+                        TextButton(
+                            onClick = onIgnore,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("忽略") }
+                    }
                 }
             }
         }
@@ -190,11 +204,12 @@ private fun DownloadProgressDialog(
     state: UpdateService.Download.Downloading,
     onCancel: () -> Unit,
 ) {
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     Dialog(onDismissRequest = { }) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
+            shape = adaptiveShape(if (isMiuix) 24.dp else 28.dp),
+            color = if (isMiuix) MiuixTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = if (isMiuix) 0.dp else 6.dp,
         ) {
             Column(modifier = Modifier.padding(24.dp)) {
                 Text(
@@ -240,12 +255,14 @@ private fun InstallReadyDialog(
     onInstall: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("${release.displayVersion} 已下载") },
-        text = { Text(hint ?: "安装包校验通过，点击「安装」调起系统安装器") },
-        confirmButton = { TextButton(onClick = onInstall) { Text("安装") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    AppConfirmDialog(
+        show = true,
+        title = "${release.displayVersion} 已下载",
+        message = hint ?: "安装包校验通过，点击「安装」调起系统安装器",
+        confirmText = "安装",
+        dismissText = "关闭",
+        onConfirm = onInstall,
+        onDismiss = onDismiss,
     )
 }
 
@@ -257,20 +274,24 @@ private fun DownloadFailedDialog(
     onOpenPage: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("下载失败") },
-        text = { Text(state.message) },
-        confirmButton = {
-            Row {
-                if (state.release != null) {
-                    TextButton(onClick = onOpenPage) { Text("打开下载页") }
-                    TextButton(onClick = onRetry) { Text("重试") }
-                }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-    )
+    AppActionDialog(
+        show = true,
+        title = "下载失败",
+        onDismiss = onDismiss,
+        confirmText = if (state.release != null) "重试" else null,
+        onConfirm = if (state.release != null) onRetry else null,
+        dismissText = "关闭",
+    ) {
+        Text(
+            text = state.message,
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (state.release != null) {
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = onOpenPage) { Text("打开下载页") }
+        }
+    }
 }
 
 private fun formatBytes(bytes: Long): String = when {

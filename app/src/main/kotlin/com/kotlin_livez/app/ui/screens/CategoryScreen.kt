@@ -18,12 +18,8 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,16 +39,21 @@ import com.kotlin_livez.app.app.Site
 import com.kotlin_livez.app.modules.category.AppLiveCategory
 import com.kotlin_livez.app.modules.category.CategoryController
 import com.kotlin_livez.app.modules.category.CategoryListController
+import com.kotlin_livez.app.ui.components.AppLoadingIndicator
+import com.kotlin_livez.app.ui.components.AppPullToRefresh
 import com.kotlin_livez.app.ui.components.NetImage
 import com.kotlin_livez.app.ui.components.LocalPagerTransitionActive
 import com.kotlin_livez.app.ui.components.SitePagerTabs
 import com.kotlin_livez.app.ui.components.ViewportWidthBox
 import com.kotlin_livez.app.ui.nav.LocalMainBottomOverlayPadding
+import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import com.kotlin_livez.app.ui.theme.cardContainerColor
 import com.kotlin_livez.core.model.LiveSubCategory
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import top.yukonga.miuix.kmp.theme.miuixShape
 
 /** 下拉刷新启动宽限：onRefresh 后若这么久内 pageLoading 仍未变真，视为本次下拉是 no-op
  *（2s 刷新冷却 early-return），直接收回指示器。与 `PagedRoomGrid.kt` 同一范式
@@ -274,10 +275,9 @@ private fun CategorySiteGrid(
         // 列数对齐 Dart/现版：(视口宽 / 80).clamp(1, 12)；
         // 视口宽度优先来自 SitePagerTabs 下发的 Local（0 层 SubcomposeLayout）
         val columns = (viewportWidthDp / 80f).toInt().coerceIn(1, 12)
-        val pullState = rememberPullToRefreshState()
 
         // 下拉指示器自保（见 ui-compose.md 条目 19）：onRefresh 若因 2s 冷却被 early-return，
-        // pageLoading 不产生 true→false 变化沿，M3 指示器会永久停在阈值位。用本地状态兜底，保证必定归位。
+        // pageLoading 不产生 true→false 变化沿，指示器会永久停在阈值位。用本地状态兜底，保证必定归位。
         var pullRefreshing by remember(listController) { mutableStateOf(false) }
         val refreshing = pageLoading || pullRefreshing
         LaunchedEffect(listController, pullRefreshing) {
@@ -291,24 +291,15 @@ private fun CategorySiteGrid(
             pullRefreshing = false
         }
 
-        // 下拉刷新（对应 Dart EasyRefresh MaterialHeader / 现版 SwipeRefreshLayout）
-        PullToRefreshBox(
+        // 下拉刷新（双界面风格自适应：Miuix 走中文回弹 PullToRefresh，M3 走 PullToRefreshBox）
+        AppPullToRefresh(
             isRefreshing = refreshing,
             onRefresh = {
                 pullRefreshing = true
                 listController.refreshData()
             },
-            state = pullState,
             modifier = Modifier.fillMaxSize(),
-            // 刷新指示器颜色对齐现版 setColorSchemeColors(#3498DB，现映射 secondary)
-            indicator = {
-                PullToRefreshDefaults.Indicator(
-                    isRefreshing = refreshing,
-                    state = pullState,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    color = MaterialTheme.colorScheme.secondary,
-                )
-            },
+            indicatorColor = MaterialTheme.colorScheme.secondary,
         ) {
             val bottomOverlayPadding = LocalMainBottomOverlayPadding.current
             Box(modifier = Modifier.fillMaxSize()) {
@@ -434,12 +425,12 @@ private fun SubCategoryCard(
     onClick: () -> Unit,
     hideImage: Boolean = false,
 ) {
-    // 深色/纯黑主题下跳过 2dp 阴影（task 10-17-ui-power-and-recomposition-governance）：
-    // 深色底上阴影几乎不可见，却仍要按 elevation 录一层阴影绘制指令，纯属浪费。
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    val cardShape = if (isMiuix) miuixShape(12.dp) else RoundedCornerShape(8.dp)
     val cardShadow = if (LocalAppDarkTheme.current) {
         Modifier
     } else {
-        Modifier.shadow(elevation = 2.dp, shape = RoundedCornerShape(8.dp))
+        Modifier.shadow(elevation = if (isMiuix) 1.dp else 2.dp, shape = cardShape)
     }
     Column(
         modifier = Modifier
@@ -447,8 +438,8 @@ private fun SubCategoryCard(
             .then(cardShadow)
             // 圆角涟漪裁剪（本任务）：先 clip 再 background/clickable，防水波纹溢出圆角。
             // clip 排在 `.shadow` **之后** —— 阴影画在自己的图层上，clip 在其前会连阴影一起裁掉。
-            .clip(RoundedCornerShape(8.dp))
-            .background(cardContainerColor(), RoundedCornerShape(8.dp))
+            .clip(cardShape)
+            .background(cardContainerColor(), cardShape)
             .clickable(onClick = onClick)
             .padding(start = 8.dp, top = 10.dp, end = 8.dp, bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -480,7 +471,7 @@ private fun LoadingOverlay() {
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        CircularProgressIndicator(color = MaterialTheme.colorScheme.secondary)
+        AppLoadingIndicator(color = MaterialTheme.colorScheme.secondary)
     }
 }
 
