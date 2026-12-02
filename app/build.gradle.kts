@@ -36,11 +36,10 @@ android {
         // targetSdk 35（Android 15）：强制 edge-to-edge（本 app 已全局 e2e，无行为回归预期）；
         // 系统栏 setter（statusBarColor/navigationBarColor）在 35 弃用，已迁移 enableEdgeToEdge()。
         targetSdk = 35
-        // 修复包（0.2.6 基线的修复版）：抖音弹幕连不上（Rhino TypedArray 大端导致签名无效）、
-        // 抖音刷新后级联「播放失败」、弹幕异常误标整间房「加载失败」、IM 预取参数双重编码。
-        // versionCode 35：34 曾用于本地验证包 0.2.6.261111.3（未推送、未打 tag），需大于它才能覆盖安装。
-        versionCode = 35
-        versionName = "0.2.6.261111"
+        // 功能版本 0.2.7：新增弹幕屏蔽管理页（含分平台用户屏蔽与播放页无缝跳转）、
+        // 直播间设置 Tab 卡片布局对齐、全设置项与底栏线性马达触感反馈、修复首次全屏状态栏延迟隐藏。
+        versionCode = 36
+        versionName = "0.2.7"
     }
 
     compileOptions {
