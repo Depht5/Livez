@@ -112,6 +112,7 @@ object Router {
         Log.d("路由：打开功能页 key=$key")
         when (key) {
             "settings" -> navigate("settings")
+            "danmu_shield" -> navigate("danmu_shield")
             "history" -> navigate("history")
             "account" -> navigate("account")
             "search" -> navigate("search")

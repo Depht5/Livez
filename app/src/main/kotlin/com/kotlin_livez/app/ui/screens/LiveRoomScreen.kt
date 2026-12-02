@@ -123,7 +123,6 @@ import com.kotlin_livez.app.ui.useWideLayout
 import com.kotlin_livez.app.ui.components.DanmuSettingsRows
 import com.kotlin_livez.app.ui.components.DanmuSettingsSheet
 import com.kotlin_livez.app.ui.components.DanmuSettingsSidePanel
-import com.kotlin_livez.app.ui.components.DanmuShieldSheet
 import com.kotlin_livez.app.ui.components.EmptyHint
 import com.kotlin_livez.app.ui.components.LineDialog
 import com.kotlin_livez.app.ui.components.LiveSettingsRows
@@ -283,6 +282,11 @@ fun LiveRoomScreen(
     // rememberSaveable：进程重建恢复语义对照原 onSaveInstanceState(KEY_FULL_SCREEN)——
     // 恢复为 true 时下面的窗口副作用 LaunchedEffect 自动重新进入全屏
     var isFullScreen by rememberSaveable { mutableStateOf(false) }
+    // 弹幕屏蔽管理页显隐（从播放页入口打开）：以同宿主上层全屏页覆盖，保持直播间组合、
+    // 播放器与弹幕连接持续存活加载/播放（若走 NavHost 压栈会触发本页 onDispose 停播）。
+    var showDanmuShieldPage by rememberSaveable { mutableStateOf(false) }
+    // 实际沉浸全屏态：打开弹幕屏蔽管理页时临时退出横屏沉浸并恢复系统栏，返回后自动复原
+    val immersiveFullScreen = isFullScreen && !showDanmuShieldPage
     // 是否真正进过全屏（task 10-21-tablet-shared-element-transition-fluency R3）：
     // 非全屏进房的第 1 帧不应执行 requestedOrientation / 系统栏这些跨进程调用
     //（转场窗口内每次 IPC 都能吃掉一帧）；只有实际进过全屏，退场/退全屏时才需要恢复。
@@ -302,11 +306,11 @@ fun LiveRoomScreen(
     // 非全屏页面背景（根 Column）延伸覆盖状态栏区，靠根容器仅在非全屏态添加的
     // statusBarsPadding 避让内容（全屏态不加 statusBarsPadding，切全屏当帧视频即铺满整屏，
     // 不受系统栏隐藏动画期间的 insets 进度影响）。
-    LaunchedEffect(isFullScreen) {
+    LaunchedEffect(immersiveFullScreen) {
         val activity = context as? Activity ?: return@LaunchedEffect
         val window = activity.window
         val insetsController = WindowInsetsControllerCompat(window, window.decorView)
-        if (isFullScreen) {
+        if (immersiveFullScreen) {
             hasEnteredFullScreen = true
             // 运行时方向覆盖 Manifest portrait（configChanges 已声明 → 不 recreate）
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -375,9 +379,13 @@ fun LiveRoomScreen(
             }
         }
     }
-    LaunchedEffect(activityWindow, enterTransitionDone, leaving) {
+    LaunchedEffect(activityWindow, enterTransitionDone, leaving, showDanmuShieldPage) {
         val window = activityWindow ?: return@LaunchedEffect
         if (!enterTransitionDone || leaving) return@LaunchedEffect
+        if (showDanmuShieldPage) {
+            restoreWindowRefreshRate()
+            return@LaunchedEffect
+        }
         runCatching {
             val attributes = window.attributes
             if (attributes.preferredRefreshRate != 60f) {
@@ -489,8 +497,17 @@ fun LiveRoomScreen(
         }
     }
 
+    fun openDanmuShield() {
+        if (leaving) return
+        showDanmuShieldPage = true
+    }
+
+    // 弹幕屏蔽管理页覆盖在直播间之上时，系统返回优先关闭管理页而不退出全屏或直播间。
+    BackHandler(enabled = showDanmuShieldPage) {
+        showDanmuShieldPage = false
+    }
     // 全屏时 BACK 先退全屏再出栈（等价原 onBackPressedDispatcher callback）。
-    BackHandler(enabled = isFullScreen) {
+    BackHandler(enabled = isFullScreen && !showDanmuShieldPage) {
         toggleFullScreen()
     }
     // 非全屏手势返回必须走 leaveRoom（task 09-12-fullscreen-rotate-transition 真机结论，
@@ -498,7 +515,7 @@ fun LiveRoomScreen(
     // 弹幕仍在绘制，与上一页面组合叠加 → 掉帧；leaveRoom 先 stop 播放器并移除 Surface、
     // 等两帧再 pop，使手势返回的转场开销与标题栏返回按钮完全一致。
     // （旧注释所称"预测性预览"已随 enableOnBackInvokedCallback 移除而失效，无冲突。）
-    BackHandler(enabled = !isFullScreen && !leaving) {
+    BackHandler(enabled = !isFullScreen && !showDanmuShieldPage && !leaving) {
         leaveRoom()
     }
 
@@ -1486,7 +1503,7 @@ fun LiveRoomScreen(
                             activeSheet = RoomSheet.Line
                         }
                     },
-                    onOpenDanmuShield = { activeSheet = RoomSheet.DanmuShield },
+                    onOpenDanmuShield = { openDanmuShield() },
                 )
             }
         }
@@ -1497,7 +1514,7 @@ fun LiveRoomScreen(
     // 仅非全屏应用 statusBarsPadding（task 12-02-first-fullscreen-status-bar-delay）：
     // 全屏态去掉顶部状态栏内边距，切全屏当帧播放器即铺满整屏，避免系统栏隐藏动画期间
     // Compose InsetsListener.onProgress 逐帧保留状态栏高度把播放器往下推。
-    val rootModifier = modifier
+    val rootModifier = Modifier
         .liveRoomContainerSharedElement(siteId, roomId, alwaysEnable = true)
         .fillMaxSize()
         .background(if (isFullScreen) Color.Black else MaterialTheme.colorScheme.surface)
@@ -1552,68 +1569,81 @@ fun LiveRoomScreen(
     val wideLayout = useWideLayout()
     val videoFillsSpace = wideLayout || isFullScreen
 
-    Column(modifier = rootModifier) {
-        // 顶栏**全宽**（用户决策 2026-10-07）：分栏态顶栏横跨整个顶部，其下才是
-        // 「播放器居左 / 信息栏 + 标签内容居右」；不再让标题栏只占左列、信息栏顶到最上。
-        // 全屏时顶栏片段自身守卫不组合 → 下面的 Row/左列自然独占整屏。
-        roomTitleBar()
-        Row(
-            // 宽屏/全屏：吃掉标题栏以下的全部高度；窄屏非全屏：高度随内容，让位给下方信息栏
-            modifier = if (videoFillsSpace) {
-                Modifier.weight(1f).fillMaxWidth()
-            } else {
-                Modifier.fillMaxWidth()
-            },
-        ) {
-            // 左列：播放器（宽屏/全屏吃满剩余高度；窄屏非全屏高度由 16:9 视频决定）
-            Column(
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = rootModifier) {
+            // 顶栏**全宽**（用户决策 2026-10-07）：分栏态顶栏横跨整个顶部，其下才是
+            // 「播放器居左 / 信息栏 + 标签内容居右」；不再让标题栏只占左列、信息栏顶到最上。
+            // 全屏时顶栏片段自身守卫不组合 → 下面的 Row/左列自然独占整屏。
+            roomTitleBar()
+            Row(
+                // 宽屏/全屏：吃掉标题栏以下的全部高度；窄屏非全屏：高度随内容，让位给下方信息栏
                 modifier = if (videoFillsSpace) {
-                    Modifier.weight(1f).fillMaxHeight()
+                    Modifier.weight(1f).fillMaxWidth()
                 } else {
-                    Modifier.weight(1f)
+                    Modifier.fillMaxWidth()
                 },
             ) {
-                roomVideo(
-                    if (videoFillsSpace) {
-                        Modifier.weight(1f).fillMaxWidth()
-                    } else {
-                        Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                    },
-                )
-            }
-            // 右列（主播信息栏 + 标签栏 + 消息区）**仅宽屏且非全屏**组合：
-            // 既满足「全屏 = 播放器独占整屏」，又不为此切换视频所在分支（见上方根因说明）。
-            if (wideLayout && !isFullScreen) {
+                // 左列：播放器（宽屏/全屏吃满剩余高度；窄屏非全屏高度由 16:9 视频决定）
                 Column(
-                    modifier = Modifier
-                        .width(panelWidth)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.surface),
+                    modifier = if (videoFillsSpace) {
+                        Modifier.weight(1f).fillMaxHeight()
+                    } else {
+                        Modifier.weight(1f)
+                    },
                 ) {
-                    // 信息栏上下各一条横细线（用户要求 2026-10-07）：上 = 顶栏与信息栏之间，
-                    // 下 = 信息栏与标签栏之间。播放器与右栏之间**不做竖线**（用户要求删除，
-                    // 靠左右底色/内容边界区分）。色调 = `outlineVariant` × alpha 0.5（用户决策
-                    // 「调暗、不那么明显」；用 alpha 而非写死颜色，深浅两套主题下都只是「比背景
-                    // 略深/略浅的一线」）。改用 Material3 `HorizontalDivider`（同厚度同色，其内部
-                    // 即 `fillMaxWidth().height(thickness)`）收敛本文件原先的私有细线实现
-                    // （task 10-16-live-room-pager-review-fixes Finding 7）。
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    roomVideo(
+                        if (videoFillsSpace) {
+                            Modifier.weight(1f).fillMaxWidth()
+                        } else {
+                            Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                        },
                     )
-                    roomInfoBar()
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    )
-                    roomTabsAndContent()
+                }
+                // 右列（主播信息栏 + 标签栏 + 消息区）**仅宽屏且非全屏**组合：
+                // 既满足「全屏 = 播放器独占整屏」，又不为此切换视频所在分支（见上方根因说明）。
+                if (wideLayout && !isFullScreen) {
+                    Column(
+                        modifier = Modifier
+                            .width(panelWidth)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.surface),
+                    ) {
+                        // 信息栏上下各一条横细线（用户要求 2026-10-07）：上 = 顶栏与信息栏之间，
+                        // 下 = 信息栏与标签栏之间。播放器与右栏之间**不做竖线**（用户要求删除，
+                        // 靠左右底色/内容边界区分）。色调 = `outlineVariant` × alpha 0.5（用户决策
+                        // 「调暗、不那么明显」；用 alpha 而非写死颜色，深浅两套主题下都只是「比背景
+                        // 略深/略浅的一线」）。改用 Material3 `HorizontalDivider`（同厚度同色，其内部
+                        // 即 `fillMaxWidth().height(thickness)`）收敛本文件原先的私有细线实现
+                        // （task 10-16-live-room-pager-review-fixes Finding 7）。
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                        roomInfoBar()
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                        roomTabsAndContent()
+                    }
                 }
             }
+            // 窄屏非全屏：信息栏与标签区在播放器**下方**（宽屏已移入右列，全屏不显示）
+            if (!wideLayout && !isFullScreen) {
+                roomInfoBar()
+                roomTabsAndContent()
+            }
         }
-        // 窄屏非全屏：信息栏与标签区在播放器**下方**（宽屏已移入右列，全屏不显示）
-        if (!wideLayout && !isFullScreen) {
-            roomInfoBar()
-            roomTabsAndContent()
+
+        // 播放页入口打开的弹幕屏蔽管理页：全屏覆盖在直播间之上（280ms 右侧滑入/滑出，
+        // 与 AppNavHost 转场一致），底层直播间组合与 mpv/弹幕会话全程存活，持续加载和播放。
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showDanmuShieldPage,
+            enter = slideInHorizontally(animationSpec = tween(280)) { fullX -> fullX },
+            exit = slideOutHorizontally(animationSpec = tween(280)) { fullX -> fullX },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            DanmuShieldScreen(onBack = { showDanmuShieldPage = false })
         }
     }
 
@@ -1642,7 +1672,7 @@ fun LiveRoomScreen(
                     }
                     RoomMenuAction.DanmuSettings -> activeSheet = RoomSheet.DanmuSettings
                     RoomMenuAction.LiveSettings -> activeSheet = RoomSheet.LiveSettings
-                    RoomMenuAction.DanmuShield -> activeSheet = RoomSheet.DanmuShield
+                    RoomMenuAction.DanmuShield -> openDanmuShield()
                     RoomMenuAction.CopyLink -> copyToClipboard(controller.copyUrl() ?: "", "已复制直播间链接")
                     RoomMenuAction.CopyPlayUrl -> copyPlayUrlToClipboard()
                     RoomMenuAction.Share -> shareRoom()
@@ -1707,8 +1737,6 @@ fun LiveRoomScreen(
                 onDismiss = { activeSheet = RoomSheet.None },
             )
         }
-
-        RoomSheet.DanmuShield -> DanmuShieldSheet(onDismiss = { activeSheet = RoomSheet.None })
     }
 }
 
@@ -2245,7 +2273,7 @@ private fun FollowTabContent(
  * 复用弹层同款行组件（不新增第二份实现，避免与弹层漂移）：
  * 直播设置（[LiveSettingsRows]：自动退出开关 + 时长滑条）→ 清晰度/线路快捷入口
  *（[SheetClickRow]，右侧显示当前值）→ 弹幕设置（[DanmuSettingsRows]：弹幕显示 8 项）
- * → 弹幕关键词屏蔽入口（打开 [DanmuShieldSheet] 弹层）。
+ * → 弹幕屏蔽管理入口（跳转独立页 `DanmuShieldScreen`）。
  *
  * 各入口只改 `activeSheet`/发动作，不做控制器逻辑（沿用「弹层只发动作与持久化」惯例）；
  * 清晰度/线路的空列表拦截在调用处（与 ⋮ 菜单、控制层入口一致）。
@@ -2291,8 +2319,8 @@ private fun SettingsTabContent(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
             modifier = Modifier.padding(top = 10.dp),
         )
-        // 弹幕关键词屏蔽入口（打开屏蔽弹层；屏蔽开关与关键词增删都在弹层内）
-        SheetClickRow(label = "弹幕关键词屏蔽", onClick = onOpenDanmuShield)
+        // 弹幕屏蔽管理入口（跳转至独立弹幕屏蔽管理页）
+        SheetClickRow(label = "弹幕屏蔽管理", onClick = onOpenDanmuShield)
     }
 }
 

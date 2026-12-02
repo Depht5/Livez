@@ -4,12 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,26 +21,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -55,7 +46,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.app.modules.live_room.LiveRoomController
-import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.theme.CustomIcons
 import kotlin.math.roundToInt
 
@@ -101,15 +91,15 @@ val ROOM_MENU_ITEMS_PORTRAIT = listOf(
 /**
  * 直播间弹层集合（Compose 版）—— 替换旧 View 体系 `ui/LiveRoomSheets.kt`，
  * 对应 Flutter `showQualitySheet`/`showPlayUrlsSheet`/`showDanmuSettingsSheet`/
- * `showLiveSettingsSheet`/`showDanmuShield` 的 Android 简化版。
+ * `showLiveSettingsSheet` 的 Android 简化版（弹幕屏蔽已迁至独立页 `DanmuShieldScreen`）。
  *
  * **文件位置说明**：五种弹层 + ⋮ 菜单约 300 行，独立成文件避免 LiveRoomScreen.kt
  * 膨胀；沿用「弹层只发动作与持久化，不做控制器逻辑」惯例（dialogs stay in the View layer）。
  * 字段/setter/文案逐项对照旧 LiveRoomSheets 1:1 搬运。
  */
 
-/** 弹层种类（LiveRoomScreen 用单个状态驱动显示哪个弹层）。 */
-enum class RoomSheet { None, Menu, Quality, Line, DanmuSettings, LiveSettings, DanmuShield }
+/** 弹层种类（LiveRoomScreen 用单个状态驱动显示哪个弹层；弹幕屏蔽已迁至独立页面 DanmuShieldScreen）。 */
+enum class RoomSheet { None, Menu, Quality, Line, DanmuSettings, LiveSettings }
 
 /* ---------- ⋮ 菜单 ---------- */
 
@@ -581,125 +571,6 @@ fun LiveSettingsSidePanel(
 ) {
     FullscreenSidePanel(title = "直播设置", onDismiss = onDismiss) {
         LiveSettingsRows(controller)
-    }
-}
-
-/* ---------- 弹幕屏蔽 ---------- */
-
-/**
- * 弹幕屏蔽：三个屏蔽开关 + 关键词芯片流（task 10-17-ui-material3-details-and-redesign）。
- * 结构：开关区 → **固定输入栏**（`OutlinedTextField` + 「添加」`FilledTonalButton`）→
- * 芯片区（`FlowRow` + `InputChip`，限高可滚动）。
- * 增删接口与数据层不变：添加走 `settings.addShieldList`，点芯片（或芯片尾部 ✕）走
- * `settings.removeShieldList`；`shieldList` 为 StateFlow，增删后自动重组。
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun DanmuShieldSheet(onDismiss: () -> Unit) {
-    val settings = ServiceContainer.appSettings
-    val shieldEnable by settings.danmuShieldEnable.collectAsStateWithLifecycle()
-    val keywordEnable by settings.danmuKeywordShieldEnable.collectAsStateWithLifecycle()
-    val userEnable by settings.danmuUserShieldEnable.collectAsStateWithLifecycle()
-    // shieldList 为 StateFlow：增删后列表自动重组刷新（无需旧版手动 refreshKeywords）
-    val shieldList by settings.shieldList.collectAsStateWithLifecycle()
-    var input by remember { mutableStateOf("") }
-
-    /** 添加当前输入框内容（空输入提示，成功则清空输入框）——与旧「添加屏蔽词」行语义一致。 */
-    fun addShieldWord() {
-        val word = input.trim()
-        if (word.isEmpty()) {
-            Router.toast("请输入关键词")
-        } else {
-            settings.addShieldList(word)
-            input = ""
-        }
-    }
-
-    // `skipPartiallyExpanded = true`：本 Sheet 内含输入框，软键盘弹出会把可用高度压小，
-    // 而默认值（false）在「内容高度 > 可用高度 / 2」时会把锚点回退到半展开（PartiallyExpanded），
-    // 把下半部分（输入栏与芯片区）推到键盘后方；屏蔽词一多必然命中。直接全展开与键盘共存即可。
-    // material3 1.3.2 的 ModalBottomSheet 根容器已自带 imePadding()，故不在此重复加 IME 内边距。
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
-            SheetTitle(text = "弹幕屏蔽")
-            SheetSwitchRow(label = "启用弹幕屏蔽", checked = shieldEnable) {
-                settings.setDanmuShieldEnable(it)
-            }
-            SheetSwitchRow(label = "关键词屏蔽", checked = keywordEnable) {
-                settings.setDanmuKeywordShieldEnable(it)
-            }
-            SheetSwitchRow(label = "用户屏蔽", checked = userEnable) {
-                settings.setDanmuUserShieldEnable(it)
-            }
-
-            // 固定输入栏（不随下方芯片区滚动）：输入框吃满剩余宽度 + 右侧「添加」按钮；
-            // 单行输入（避免换行累积把输入栏撑高）。
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text(text = "输入要屏蔽的关键词", fontSize = 14.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.weight(1f),
-                )
-                FilledTonalButton(
-                    onClick = { addShieldWord() },
-                    modifier = Modifier.padding(start = 8.dp),
-                ) {
-                    Text(text = "添加", fontSize = 14.sp)
-                }
-            }
-
-            Text(
-                text = "已屏蔽关键词 ${shieldList.size} 个：",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-            if (shieldList.isEmpty()) {
-                Text(
-                    text = "暂无屏蔽关键词",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            } else {
-                // 芯片区：等距换行排布；限高 240dp + 内部纵向滚动，芯片很多时不会把
-                // 弹层撑满屏（输入栏与开关区始终可见）。
-                FlowRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp)
-                        .heightIn(max = 240.dp)
-                        .verticalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for (word in shieldList) {
-                        InputChip(
-                            selected = true,
-                            // 点整块芯片即删除该词（尾部 ✕ 是同义的更直观提示）
-                            onClick = { settings.removeShieldList(word) },
-                            label = { Text(text = word, fontSize = 13.sp) },
-                            trailingIcon = {
-                                Icon(
-                                    imageVector = CustomIcons.Close,
-                                    contentDescription = "删除关键词",
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            },
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

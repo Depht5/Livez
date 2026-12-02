@@ -63,6 +63,7 @@ import com.kotlin_livez.app.ui.screens.AccountScreen
 import com.kotlin_livez.app.ui.screens.AboutScreen
 import com.kotlin_livez.app.ui.screens.CategoryDetailScreen
 import com.kotlin_livez.app.ui.screens.CategoryScreen
+import com.kotlin_livez.app.ui.screens.DanmuShieldScreen
 import com.kotlin_livez.app.ui.screens.DouyuQRLoginScreen
 import com.kotlin_livez.app.ui.screens.FollowScreen
 import com.kotlin_livez.app.ui.screens.HomeScreen
@@ -215,6 +216,11 @@ private fun SharedTransitionScope.NavHostContent(
 
         // 设置（Batch 4）：条目绑定 AppSettingsController，无路由参数
         composable("settings") { SettingsScreen() }
+
+        // 弹幕屏蔽管理：收敛屏蔽开关、关键词屏蔽与按平台分组的用户屏蔽
+        composable("danmu_shield") {
+            DanmuShieldScreen(onBack = { navController.popBackStack() })
+        }
 
         // 关于（task 10-21-settings-about-update-check）：版本信息 + 更新渠道 + 检查更新
         composable("about") { AboutScreen() }

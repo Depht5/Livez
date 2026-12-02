@@ -69,10 +69,8 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     val playerGestureControlEnable by settings.playerGestureControlEnable.collectAsStateWithLifecycle()
     val danmuEnable by settings.danmuEnable.collectAsStateWithLifecycle()
     val danmuRenderEmoji by settings.danmuRenderEmoji.collectAsStateWithLifecycle()
-    val danmuShieldEnable by settings.danmuShieldEnable.collectAsStateWithLifecycle()
-    val danmuKeywordShieldEnable by settings.danmuKeywordShieldEnable.collectAsStateWithLifecycle()
-    val danmuUserShieldEnable by settings.danmuUserShieldEnable.collectAsStateWithLifecycle()
     val shieldList by settings.shieldList.collectAsStateWithLifecycle()
+    val userShieldList by settings.userShieldList.collectAsStateWithLifecycle()
     val qualityLevel by settings.qualityLevel.collectAsStateWithLifecycle()
     val contributionRankEnable by settings.contributionRankEnable.collectAsStateWithLifecycle()
     // 弹幕气泡开关（其他分组；task 08-29-chat-pin-bubble-follow-grid）
@@ -217,31 +215,10 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                 onChange = { settings.setDanmuRenderEmoji(it) },
             )
 
-            SettingSwitchRow(
-                title = "弹幕屏蔽",
-                subtitle = "启用屏蔽过滤",
-                checked = danmuShieldEnable,
-                onChange = { settings.setDanmuShieldEnable(it) },
-            )
-
-            SettingSwitchRow(
-                title = "关键词屏蔽",
-                subtitle = "",
-                checked = danmuKeywordShieldEnable,
-                onChange = { settings.setDanmuKeywordShieldEnable(it) },
-            )
-
-            SettingSwitchRow(
-                title = "用户屏蔽",
-                subtitle = "",
-                checked = danmuUserShieldEnable,
-                onChange = { settings.setDanmuUserShieldEnable(it) },
-            )
-
             SettingClickRow(
-                title = "屏蔽词管理",
-                subtitle = "共 ${shieldList.size} 个",
-                onClick = { Router.toast("屏蔽词管理页将在后续版本接入") },
+                title = "弹幕屏蔽管理",
+                subtitle = "关键词 ${shieldList.size} 个，用户 ${userShieldList.size} 个",
+                onClick = { Router.navigate("danmu_shield") },
             )
         }
 
