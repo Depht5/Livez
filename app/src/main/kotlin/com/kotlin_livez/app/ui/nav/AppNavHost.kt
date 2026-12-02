@@ -1,6 +1,7 @@
 package com.kotlin_livez.app.ui.nav
 
 import android.net.Uri
+import android.os.Build
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
@@ -60,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -102,9 +104,19 @@ import com.kotlin_livez.app.ui.screens.QRLoginScreen
 import com.kotlin_livez.app.ui.screens.SearchScreen
 import com.kotlin_livez.app.ui.screens.SettingsScreen
 import com.kotlin_livez.app.ui.screens.SyncDeviceScreen
+import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
 import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import com.kotlin_livez.app.ui.screens.WebLoginScreen
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.miuixCapsuleShape
 
 /**
  * 应用导航宿主 —— 对应 Dart `lib/routes/pages.dart` 的路由表。
@@ -411,9 +423,12 @@ private fun MainShell(shell: ShellState) {
     // 则跨旋转存活，语义对齐 Dart 的 IndexedStack（pages 由控制器持有、旋转不丢）。
     val tabStateHolder = rememberSaveableStateHolder()
 
-    // 悬浮底栏开关（设置 → 外观 → 悬浮底栏；仅竖屏底栏生效，横屏侧栏不受影响）
+    // 悬浮底栏与毛玻璃开关（设置 → 外观；仅竖屏底栏生效，横屏侧栏不受影响）
     val floatingBottomBar by ServiceContainer.appSettings.floatingBottomBar
         .collectAsStateWithLifecycle()
+    val bottomBarBlur by ServiceContainer.appSettings.bottomBarBlur
+        .collectAsStateWithLifecycle()
+    val uiStyle = LocalUiStyle.current
 
     // 选中/重按的唯一入口（宽/窄两分支共用，避免映射逻辑写两遍）：
     // 对齐 Dart indexed_controller.setIndex —— 仅重复点击当前 Tab 才发射事件，
@@ -462,11 +477,17 @@ private fun MainShell(shell: ShellState) {
         } else {
             0.dp
         }
+        val blurActive = uiStyle == AppUiStyle.Miuix &&
+            floatingBottomBar &&
+            bottomBarBlur &&
+            Build.VERSION.SDK_INT >= 31
+        val hazeState = rememberHazeState()
         Box(modifier = Modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalMainBottomOverlayPadding provides overlayBottomPadding) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .then(if (blurActive) Modifier.hazeSource(state = hazeState) else Modifier)
                         .padding(bottom = contentBottomPadding),
                 ) {
                     MainTabContent(currentIndex, shell, tabStateHolder)
@@ -477,6 +498,8 @@ private fun MainShell(shell: ShellState) {
                 onSelect = onSelectTab,
                 floating = floatingBottomBar,
                 bottomInset = bottomInset,
+                blurActive = blurActive,
+                hazeState = hazeState,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -641,6 +664,8 @@ private fun MainBottomBar(
     onSelect: (Int) -> Unit,
     floating: Boolean,
     bottomInset: Dp,
+    blurActive: Boolean,
+    hazeState: HazeState,
     modifier: Modifier = Modifier,
 ) {
     val titles = listOf("首页", "关注", "分类", "我的")
@@ -651,6 +676,9 @@ private fun MainBottomBar(
         CustomIcons.Mine,
     )
     val isDark = LocalAppDarkTheme.current
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    val capsuleShape = if (isMiuix) miuixCapsuleShape() else CircleShape
+    val barShape = if (floating) capsuleShape else RectangleShape
     val animatedIndex by animateFloatAsState(
         targetValue = currentIndex.toFloat(),
         animationSpec = spring(
@@ -675,24 +703,49 @@ private fun MainBottomBar(
             .fillMaxWidth()
             .height(BottomBarContentHeight + bottomInset)
     }
-    val containerColor = when {
+    val opaqueContainerColor = when {
+        isMiuix && !floating -> MiuixTheme.colorScheme.surfaceContainer
+        isMiuix && isDark -> MiuixTheme.colorScheme.surfaceContainerHighest
+        isMiuix -> MiuixTheme.colorScheme.surfaceContainer
         !floating -> MaterialTheme.colorScheme.surfaceContainer
         isDark -> MaterialTheme.colorScheme.surfaceContainerHigh
         else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
+    val containerColor = if (blurActive) Color.Transparent else opaqueContainerColor
     val border = if (floating) {
+        val borderColor = when {
+            blurActive && isDark -> Color.White.copy(alpha = 0.14f)
+            blurActive -> Color.Black.copy(alpha = 0.08f)
+            isMiuix -> MiuixTheme.colorScheme.dividerLine.copy(alpha = if (isDark) 0.75f else 0.85f)
+            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.6f else 0.5f)
+        }
         BorderStroke(
-            width = if (isDark) 1.dp else 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.6f else 0.5f),
+            width = if (isDark || blurActive) 1.dp else 0.5.dp,
+            color = borderColor,
         )
     } else {
         null
     }
+    val pillColor = if (isMiuix) {
+        MiuixTheme.colorScheme.tertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val selectedTint = if (isMiuix) {
+        MiuixTheme.colorScheme.onTertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    val unselectedTint = if (isMiuix) {
+        MiuixTheme.colorScheme.onSurfaceContainerVariant
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     Surface(
         color = containerColor,
-        shape = if (floating) CircleShape else RectangleShape,
-        shadowElevation = if (floating) 8.dp else 0.dp,
+        shape = barShape,
+        shadowElevation = if (floating && !blurActive) 8.dp else 0.dp,
         border = border,
         modifier = surfaceModifier,
     ) {
@@ -700,82 +753,112 @@ private fun MainBottomBar(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (floating) {
-                        Modifier.padding(horizontal = 8.dp)
+                    if (blurActive) {
+                        Modifier
+                            .clip(barShape)
+                            .hazeEffect(
+                                state = hazeState,
+                                style = HazeStyle(
+                                    backgroundColor = opaqueContainerColor,
+                                    tint = HazeTint(
+                                        opaqueContainerColor.copy(alpha = if (isDark) 0.56f else 0.66f),
+                                    ),
+                                    blurRadius = 24.dp,
+                                    noiseFactor = 0f,
+                                ),
+                            )
                     } else {
-                        Modifier.padding(bottom = bottomInset)
+                        Modifier
                     },
                 ),
         ) {
-            BoxWithConstraints(
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                val slotCount = titles.size
-                val density = LocalDensity.current
-                val slotWidth = maxWidth / slotCount
-                val pillWidth = if (floating) {
-                    slotWidth
-                } else {
-                    (slotWidth - 12.dp).coerceIn(48.dp, 76.dp)
-                }
-                val pillHeight = 48.dp
-                val slotWidthPx = with(density) { slotWidth.toPx() }
-                val pillWidthPx = with(density) { pillWidth.toPx() }
-
+            // Miuix 标准贴底栏顶部细分隔线（对齐 HyperOS 底部导航栏顶边）
+            if (isMiuix && !floating) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset {
-                            val x = (slotWidthPx * animatedIndex + (slotWidthPx - pillWidthPx) / 2f).roundToInt()
-                            IntOffset(x, 0)
-                        }
-                        .size(width = pillWidth, height = pillHeight)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(0.5.dp)
+                        .background(MiuixTheme.colorScheme.dividerLine),
                 )
-                Row(modifier = Modifier.fillMaxSize()) {
-                    titles.forEachIndexed { index, title ->
-                        val selected = currentIndex == index
-                        val contentTint by animateColorAsState(
-                            targetValue = if (selected) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            animationSpec = tween(durationMillis = 200),
-                            label = "mainBottomBarTint_$index",
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { onSelect(index) },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (floating) {
+                            Modifier.padding(horizontal = 8.dp)
+                        } else {
+                            Modifier.padding(bottom = bottomInset)
+                        },
+                    ),
+            ) {
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    val slotCount = titles.size
+                    val density = LocalDensity.current
+                    val slotWidth = maxWidth / slotCount
+                    val pillWidth = if (floating) {
+                        slotWidth
+                    } else {
+                        (slotWidth - 12.dp).coerceIn(48.dp, 76.dp)
+                    }
+                    val pillHeight = 48.dp
+                    val slotWidthPx = with(density) { slotWidth.toPx() }
+                    val pillWidthPx = with(density) { pillWidth.toPx() }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .offset {
+                                val x = (slotWidthPx * animatedIndex + (slotWidthPx - pillWidthPx) / 2f).roundToInt()
+                                IntOffset(x, 0)
+                            }
+                            .size(width = pillWidth, height = pillHeight)
+                            .clip(capsuleShape)
+                            .background(pillColor),
+                    )
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        titles.forEachIndexed { index, title ->
+                            val selected = currentIndex == index
+                            val contentTint by animateColorAsState(
+                                targetValue = if (selected) selectedTint else unselectedTint,
+                                animationSpec = tween(durationMillis = 200),
+                                label = "mainBottomBarTint_$index",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { onSelect(index) },
+                                    ),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    imageVector = icons[index],
-                                    contentDescription = null,
-                                    tint = contentTint,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = title,
-                                    color = contentTint,
-                                    fontSize = 11.sp,
-                                    lineHeight = 13.sp,
-                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = icons[index],
+                                        contentDescription = null,
+                                        tint = contentTint,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = title,
+                                        color = contentTint,
+                                        fontSize = 11.sp,
+                                        lineHeight = 13.sp,
+                                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
                             }
                         }
                     }

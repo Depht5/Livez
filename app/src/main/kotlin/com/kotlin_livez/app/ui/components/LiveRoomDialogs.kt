@@ -61,8 +61,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.app.modules.live_room.LiveRoomController
 import com.kotlin_livez.app.player.PlayerEngine
+import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import com.kotlin_livez.core.model.LiveMessage
+import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
+import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
+import top.yukonga.miuix.kmp.theme.miuixShape
 import com.kotlin_livez.core.model.LiveMessageType
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -187,54 +192,42 @@ fun PlayInfoDialog(
         snapshot.toDisplayEntries(playUrl = currentPlayUrl)
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "播放信息",
-                fontSize = 17.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+    AppInfoDialog(
+        show = true,
+        title = "播放信息",
+        onDismiss = {
+            view.performSettingClickHaptic()
+            onDismiss()
         },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                entries.forEach { (label, value) ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = value,
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+        dismissText = "关闭",
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 380.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            entries.forEach { (label, value) ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp),
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = value,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    view.performSettingClickHaptic()
-                    onDismiss()
-                },
-            ) {
-                Text(text = "关闭")
-            }
-        },
-    )
+        }
+    }
 }
 
 /* ---------- 聊天消息长按底部菜单 ---------- */
@@ -254,10 +247,11 @@ fun ChatMessageActionSheet(
     onDismiss: () -> Unit,
 ) {
     val view = LocalView.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    val cardShape = if (isMiuix) miuixShape(14.dp) else RoundedCornerShape(12.dp)
+    AppModalBottomSheet(
+        show = true,
+        onDismiss = onDismiss,
     ) {
         Column(
             modifier = Modifier
@@ -287,7 +281,7 @@ fun ChatMessageActionSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(cardShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
@@ -304,7 +298,7 @@ fun ChatMessageActionSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(cardShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerLow),
             ) {
                 ChatMessageActionItem(
@@ -810,32 +804,46 @@ internal fun LiveSettingsRows(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        // 连续量滑条（task 08-31-live-room-menu-brightness-fix：去掉 steps 刻度小点；
-        // 对齐项目连续量滑条惯例：steps=0 + 自定义 track 去端点圆点/刻度/thumb 缺口，
-        // 整数取值由 roundToInt 保证——见 ui-compose.md gotcha #16）
-        Slider(
-            value = currentMinutes.toFloat(),
-            onValueChange = { v ->
-                val m = v.roundToInt().coerceIn(5, 180)
-                if (m != currentMinutes) {
-                    view.performSettingSliderHaptic()
-                }
-                settings.setRoomAutoExitDuration(m)
-                settings.setAutoExitDuration(m)
-                controller.setAutoExitMinutes(m)
-            },
-            valueRange = 5f..180f,
-            steps = 0,
-            modifier = Modifier.fillMaxWidth(),
-            track = { state ->
-                SliderDefaults.Track(
-                    sliderState = state,
-                    drawStopIndicator = null,
-                    drawTick = { _, _ -> },
-                    thumbTrackGapSize = 0.dp,
-                )
-            },
-        )
+        // 连续量滑条（Miuix 走圆润厚轨滑杆，M3 保持无刻度光条）
+        if (LocalUiStyle.current == AppUiStyle.Miuix) {
+            Spacer(modifier = Modifier.height(6.dp))
+            MiuixSlider(
+                value = currentMinutes.toFloat(),
+                onValueChange = { v ->
+                    val m = v.roundToInt().coerceIn(5, 180)
+                    settings.setRoomAutoExitDuration(m)
+                    settings.setAutoExitDuration(m)
+                    controller.setAutoExitMinutes(m)
+                },
+                valueRange = 5f..180f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+        } else {
+            Slider(
+                value = currentMinutes.toFloat(),
+                onValueChange = { v ->
+                    val m = v.roundToInt().coerceIn(5, 180)
+                    if (m != currentMinutes) {
+                        view.performSettingSliderHaptic()
+                    }
+                    settings.setRoomAutoExitDuration(m)
+                    settings.setAutoExitDuration(m)
+                    controller.setAutoExitMinutes(m)
+                },
+                valueRange = 5f..180f,
+                steps = 0,
+                modifier = Modifier.fillMaxWidth(),
+                track = { state ->
+                    SliderDefaults.Track(
+                        sliderState = state,
+                        drawStopIndicator = null,
+                        drawTick = { _, _ -> },
+                        thumbTrackGapSize = 0.dp,
+                    )
+                },
+            )
+        }
     }
 }
 
@@ -881,13 +889,14 @@ private fun SheetTitle(text: String) {
     )
 }
 
-/** 开关行：label 左 + Switch 右（对齐旧 switchRow；整行可切换并带震动反馈）。 */
+/** 开关行：label 左 + Switch 右（Miuix 走 Miuix Switch，M3 走既有 Switch）。 */
 @Composable
 private fun SheetSwitchRow(
     label: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     val view = LocalView.current
     Row(
         modifier = Modifier
@@ -896,7 +905,7 @@ private fun SheetSwitchRow(
                 value = checked,
                 role = Role.Switch,
                 onValueChange = { next ->
-                    view.performSettingToggleHaptic(next)
+                    if (!isMiuix) view.performSettingToggleHaptic(next)
                     onChange(next)
                 },
             )
@@ -909,19 +918,24 @@ private fun SheetSwitchRow(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            // 选中态用主色红系，与全局配色一致（对齐 SettingRows 的处理）
-            colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
-        )
+        if (isMiuix) {
+            MiuixSwitch(
+                checked = checked,
+                onCheckedChange = null,
+            )
+        } else {
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                // 选中态用主色红系，与全局配色一致（对齐 SettingRows 的处理）
+                colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
+            )
+        }
     }
 }
 
 /**
- * 整数滑杆行：label + 右侧数值文本（valueLabel 优先，否则 "$value$unit"）+ 下方 Slider。
- * 对齐旧 row() 帮助函数：整数步进（steps 锁定刻度）、即时回调持久化，档位变化时触发轻震动反馈。
- * [inCard] 为 true 时采用设置页卡片内 16dp 水平边距与 15sp 标题规格。
+ * 整数滑杆行：label + 右侧数值文本（valueLabel 优先，否则 "$value$unit"）+ 下方滑杆。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -938,6 +952,7 @@ private fun SheetSliderRow(
     onChange: (Int) -> Unit,
 ) {
     val view = LocalView.current
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     val display = valueLabel?.invoke(value) ?: "$value$unit"
     Column(
         modifier = if (inCard) {
@@ -958,37 +973,45 @@ private fun SheetSliderRow(
             )
             Text(text = display, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Slider(
-            value = value.toFloat().coerceIn(min.toFloat(), max.toFloat()),
-            onValueChange = { v ->
-                val next = v.roundToInt().coerceIn(min, max)
-                if (next != value) {
-                    view.performSettingSliderHaptic()
-                }
-                onChange(next)
-            },
-            valueRange = min.toFloat()..max.toFloat(),
-            // 整数步进：显式 steps 优先（如显示区域 4 档传 2 → 1..4 四刻度）；
-            // 未传时默认「区间长度 - 1」全整数刻度（其余行沿用原行为）。
-            // showTickDots=false（连续量滑条，task 08-29-nav-anim-danmu-panel）：刻度点整段
-            // 去掉——密集整数档（如不透明度 89 档）的轨道会呈点阵观感。steps=0 后轨道本无
-            // 刻度，再经自定义 track 去端点圆点（drawStopIndicator=null）与 thumb 缺口
-            //（thumbTrackGapSize=0），轨道呈连续光条；整数取值仍由 roundToInt 保证
-            //（拖动连续、松手吸附整数位）。
-            steps = if (showTickDots) (steps ?: (max - min - 1)).coerceAtLeast(0) else 0,
-            modifier = Modifier.fillMaxWidth(),
-            track = { state ->
-                if (showTickDots) {
-                    SliderDefaults.Track(sliderState = state)
-                } else {
-                    SliderDefaults.Track(
-                        sliderState = state,
-                        drawStopIndicator = null,
-                        drawTick = { _, _ -> },
-                        thumbTrackGapSize = 0.dp,
-                    )
-                }
-            },
-        )
+        if (isMiuix) {
+            Spacer(modifier = Modifier.height(6.dp))
+            MiuixSlider(
+                value = value.toFloat().coerceIn(min.toFloat(), max.toFloat()),
+                onValueChange = { v ->
+                    val next = v.roundToInt().coerceIn(min, max)
+                    onChange(next)
+                },
+                valueRange = min.toFloat()..max.toFloat(),
+                steps = if (showTickDots) (steps ?: (max - min - 1)).coerceAtLeast(0) else 0,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+        } else {
+            Slider(
+                value = value.toFloat().coerceIn(min.toFloat(), max.toFloat()),
+                onValueChange = { v ->
+                    val next = v.roundToInt().coerceIn(min, max)
+                    if (next != value) {
+                        view.performSettingSliderHaptic()
+                    }
+                    onChange(next)
+                },
+                valueRange = min.toFloat()..max.toFloat(),
+                steps = if (showTickDots) (steps ?: (max - min - 1)).coerceAtLeast(0) else 0,
+                modifier = Modifier.fillMaxWidth(),
+                track = { state ->
+                    if (showTickDots) {
+                        SliderDefaults.Track(sliderState = state)
+                    } else {
+                        SliderDefaults.Track(
+                            sliderState = state,
+                            drawStopIndicator = null,
+                            drawTick = { _, _ -> },
+                            thumbTrackGapSize = 0.dp,
+                        )
+                    }
+                },
+            )
+        }
     }
 }

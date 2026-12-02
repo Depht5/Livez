@@ -177,7 +177,7 @@ fun Modifier.liveRoomCoverSharedElement(
             enter = fadeIn(tween(SharedTransitionDurationMs, easing = FastOutSlowInEasing)),
             exit = fadeOut(tween(SharedTransitionDurationMs, easing = FastOutSlowInEasing)),
             boundsTransform = SharedBoundsTransform,
-            resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(
+            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.Center,
             ),

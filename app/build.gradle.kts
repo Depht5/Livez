@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.serialization)
-    id("org.jetbrains.kotlin.kapt")
+    alias(libs.plugins.ksp)
     // Kotlin 官方 Compose 编译器插件（版本由版本目录声明，与 Kotlin 同版本）
     alias(libs.plugins.kotlin.compose)
 }
@@ -19,8 +19,8 @@ val releaseStoreFile = signingProps.getProperty("storeFile", "").takeIf { it.isN
 
 android {
     namespace = "com.kotlin_livez.app"
-    // compileSdk 35（Android 15）：配合 targetSdk 35；AGP 8.13.2 支持
-    compileSdk = 35
+    // compileSdk 36（Android 16）：适配 miuix-android 0.8.8 / Compose 1.10.3；AGP 8.13.2 最高推荐 36
+    compileSdk = 36
 
     buildFeatures {
         buildConfig = true
@@ -127,7 +127,7 @@ dependencies {
     // 持久化：Room（关系数据 follow/history/tag ↔ Hive）+ DataStore（键值设置）
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
-    kapt(libs.androidx.room.compiler)
+    ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
 
     // 协程 / 序列化
@@ -144,6 +144,9 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     // Material3 组件库（对应 Dart MaterialApp/Material 组件）
     implementation(libs.androidx.compose.material3)
+    // Miuix 组件库（HyperOS 风格 UI，与 Material3 共存支持界面风格热切换）+ Haze 实时毛玻璃
+    implementation(libs.miuix)
+    implementation(libs.haze)
     // foundation 基础能力（LazyVerticalGrid / 手势等，对应 Dart GridView/Listener）
     implementation(libs.androidx.compose.foundation)
     // Compose UI 核心（对应 Dart widget 渲染层）

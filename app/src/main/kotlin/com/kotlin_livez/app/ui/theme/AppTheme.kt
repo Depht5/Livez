@@ -1,6 +1,7 @@
 package com.kotlin_livez.app.ui.theme
 
 import android.os.Build
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -8,9 +9,17 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import com.kotlin_livez.app.app.controller.AppSettingsController
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.Colors as MiuixColors
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
+import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColorScheme
+import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColorScheme
 
 /**
  * Compose 主题与全局色值 —— 对应 Dart `AppStyle`/各页面取色。
@@ -73,6 +82,24 @@ fun imageErrorColor(): Color =
     if (LocalAppDarkTheme.current) MaterialTheme.colorScheme.surfaceContainerHigh else ImageError
 
 /**
+ * 应用界面风格：支持在「设置 → 外观 → 界面风格」中随时热切换，不重启 Activity。
+ * - [Miuix]：默认风格，HyperOS / Miuix 视觉语言与连续曲率圆角；
+ * - [Material3]：经典 Material 3 基线风格。
+ */
+enum class AppUiStyle(val key: String) {
+    Miuix(AppSettingsController.kUiStyleMiuix),
+    Material3(AppSettingsController.kUiStyleMaterial3);
+
+    companion object {
+        fun fromKey(key: String): AppUiStyle =
+            if (key == Material3.key) Material3 else Miuix
+    }
+}
+
+/** 当前生效的界面风格（Miuix / Material 3），由 [AppTheme] 经 CompositionLocal 下发。 */
+val LocalUiStyle = staticCompositionLocalOf { AppUiStyle.Miuix }
+
+/**
  * 当前生效的深色态 —— 跟随系统/手动三态解析后的最终结果。
  * 页面内局部色需要按深浅分支时读这里（勿用 isSystemInDarkTheme()，其不感知应用内手动切换）。
  */
@@ -87,35 +114,101 @@ var appThemeResolvedDark: Boolean = false
     internal set
 
 /**
- * 卡片容器色（首页/分类/关注页的直播间与子分类卡片，task 08-29-chat-pin-bubble-follow-grid
- * 用户定标）：深色下取 **#1D1B20**（M3 暗色基线 Neutral10 = surfaceContainerLow 档位）——
- * 精确介于页面背景（surface #141218）与底栏（surfaceContainer #211F26）之间，纯黑主题下
- * 同样适用（在纯黑背景上更清晰，且不受 amoled 覆盖列表影响）；浅色维持 surface（现状不变）。
+ * 卡片容器色（首页/分类/关注页的直播间与子分类卡片）：
+ * - Miuix 模式下直接取 `MiuixTheme.colorScheme.surfaceContainer`（浅色纯白卡片配浅灰底 /
+ *   深色 `#242424` 卡片配纯黑底，同步动态取色）；
+ * - Material 3 模式下保持既有定标（深色 `#1D1B20` / 浅色 `surface`）。
  */
 @Composable
-fun cardContainerColor(): Color =
-    if (LocalAppDarkTheme.current) Color(0xFF1D1B20) else MaterialTheme.colorScheme.surface
+fun cardContainerColor(): Color = when (LocalUiStyle.current) {
+    AppUiStyle.Miuix -> MiuixTheme.colorScheme.surfaceContainer
+    AppUiStyle.Material3 -> if (LocalAppDarkTheme.current) Color(0xFF1D1B20) else MaterialTheme.colorScheme.surface
+}
 
 /** 纯黑（OLED）主题底色：amoledBlack 开启时页面级背景角色的覆盖值。 */
 private val AmoledBlack = Color(0xFF000000)
 
 /**
- * 应用主题 —— Material 3 风格化。
+ * 将 Miuix 色板桥接到 Material 3 [ColorScheme]，确保全应用尚读取
+ * `MaterialTheme.colorScheme` 的页面与组件在 Miuix 模式下色值完全一致（无紫蓝混搭）。
+ */
+private fun MiuixColors.toBridgedMaterial3ColorScheme(dark: Boolean): ColorScheme {
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = tertiaryContainer,
+        onPrimaryContainer = onTertiaryContainer,
+        secondary = primary,
+        onSecondary = onPrimary,
+        secondaryContainer = tertiaryContainer,
+        onSecondaryContainer = onTertiaryContainer,
+        tertiary = primaryVariant,
+        onTertiary = onPrimary,
+        tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = onTertiaryContainer,
+        background = surface,
+        onBackground = onSurface,
+        surface = surface,
+        onSurface = onSurface,
+        surfaceVariant = surfaceVariant,
+        onSurfaceVariant = onSurfaceVariantSummary,
+        surfaceContainerLowest = surface,
+        surfaceContainerLow = surfaceContainer,
+        surfaceContainer = surfaceContainer,
+        surfaceContainerHigh = if (dark) surfaceContainerHighest else surfaceContainer,
+        surfaceContainerHighest = surfaceContainerHighest,
+        outline = outline,
+        outlineVariant = dividerLine,
+        error = error,
+        onError = onError,
+        errorContainer = errorContainer,
+        onErrorContainer = onErrorContainer,
+    )
+}
+
+/**
+ * 应用主题 —— 双轨风格引擎（Miuix / Material 3 随时热切换）。
  *
  * @param dark 已解析的生效深色态（MainActivity：2 手动深 / 1 手动浅 / 0 跟随系统）
  * @param amoledBlack 纯黑主题开关（仅 dark=true 时起作用）
  * @param dynamicColor 动态取色开关（设置 → 外观 → 动态取色）：
- *   开启且 Android 12+ → dynamic 色板；关闭（默认）或 API < 31 → M3 基线色板。
+ *   开启且 Android 12+ → dynamic / Monet 色板；关闭（默认）或 API < 31 → 基线色板。
+ * @param uiStyle 界面风格（[AppUiStyle.Miuix] 默认 / [AppUiStyle.Material3]）
  */
 @Composable
 fun AppTheme(
     dark: Boolean,
     amoledBlack: Boolean = false,
     dynamicColor: Boolean = false,
+    uiStyle: AppUiStyle = AppUiStyle.Miuix,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (dark) {
-        val base = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val miuixMode = when {
+        useDynamic && dark -> ColorSchemeMode.MonetDark
+        useDynamic && !dark -> ColorSchemeMode.MonetLight
+        dark -> ColorSchemeMode.Dark
+        else -> ColorSchemeMode.Light
+    }
+    val miuixController = remember(miuixMode) {
+        ThemeController(
+            colorSchemeMode = miuixMode,
+            lightColors = miuixLightColorScheme(),
+            darkColors = miuixDarkColorScheme(),
+        )
+    }
+    val rawMiuixColors = miuixController.currentColors()
+    val miuixColors = if (dark && amoledBlack) {
+        rawMiuixColors.copy(surface = AmoledBlack)
+    } else {
+        rawMiuixColors
+    }
+
+    val m3ColorScheme = if (uiStyle == AppUiStyle.Miuix) {
+        miuixColors.toBridgedMaterial3ColorScheme(dark = dark)
+    } else if (dark) {
+        val base = if (useDynamic) {
             dynamicDarkColorScheme(LocalContext.current)
         } else {
             darkColorScheme()
@@ -131,16 +224,25 @@ fun AppTheme(
             base
         }
     } else {
-        if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (useDynamic) {
             dynamicLightColorScheme(LocalContext.current)
         } else {
             lightColorScheme()
         }
     }
-    CompositionLocalProvider(LocalAppDarkTheme provides dark) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            content = content,
-        )
+
+    CompositionLocalProvider(
+        LocalAppDarkTheme provides dark,
+        LocalUiStyle provides uiStyle,
+    ) {
+        MiuixTheme(
+            colors = miuixColors,
+            smoothRounding = true,
+        ) {
+            MaterialTheme(
+                colorScheme = m3ColorScheme,
+                content = content,
+            )
+        }
     }
 }

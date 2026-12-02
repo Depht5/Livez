@@ -45,9 +45,13 @@ import com.kotlin_livez.app.BuildConfig
 import com.kotlin_livez.app.R
 import com.kotlin_livez.app.services.LogCaptureService
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppConfirmDialog
+import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.nav.LocalMainBottomOverlayPadding
+import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import com.kotlin_livez.core.update.VersionName
 
 /**
@@ -131,9 +135,10 @@ fun MineScreen(modifier: Modifier = Modifier) {
         Spacer(Modifier.height(12.dp + LocalMainBottomOverlayPadding.current))
     }
 
-    if (showLogDialog) {
-        LogCaptureDialog(onDismiss = { showLogDialog = false })
-    }
+    LogCaptureDialog(
+        show = showLogDialog,
+        onDismiss = { showLogDialog = false },
+    )
 }
 
 // ===== 条目模型与构建 =====
@@ -212,41 +217,41 @@ private fun ensureWritePermissionIfNeeded(activity: ComponentActivity?) {
     }
 }
 
-/** 「抓取日志」开始确认框（文案与按钮对齐旧版 AlertDialog；取消即关闭无副作用）。 */
+/** 「抓取日志」开始确认框（双界面风格自适应；取消即关闭无副作用）。 */
 @Composable
-private fun LogCaptureDialog(onDismiss: () -> Unit) {
+private fun LogCaptureDialog(
+    show: Boolean,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = "抓取日志") },
-        text = {
-            Text(
-                text = "开启后将实时写入 logcat 日志文件（/storage/emulated/0/Download/" +
-                    "livez_logs/），用于定位闪退。\n需要先进入直播间复现问题，再回来停止采集。",
-            )
+    AppConfirmDialog(
+        show = show,
+        title = "抓取日志",
+        message = "开启后将实时写入 logcat 日志文件（/storage/emulated/0/Download/" +
+            "livez_logs/），用于定位闪退。\n需要先进入直播间复现问题，再回来停止采集。",
+        confirmText = "开始",
+        onConfirm = {
+            onDismiss()
+            LogCaptureService.start(context)
+            Router.toast("开始抓取：${LogCaptureService.lastLogPath() ?: "启动失败"}")
         },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onDismiss()
-                    LogCaptureService.start(context)
-                    Router.toast("开始抓取：${LogCaptureService.lastLogPath() ?: "启动失败"}")
-                },
-            ) { Text(text = "开始") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(text = "取消") }
-        },
+        onDismiss = onDismiss,
     )
 }
 
 /**
- * 单个入口行：surface 底、左右 16dp 上下 14dp 内边距、15sp onSurface 文字
- * （对齐旧版 RecyclerView item 样式；纯文字行本无涟漪，恢复 ripple 后不影响视觉）。
- * 账号行（带副标题）展示「标题　副标题」（全角空格分隔，对齐旧版拼接规则）。
+ * 单个入口行：Miuix 模式下走 `SettingClickRow`（SuperArrow），M3 保持原有紧凑样式。
  */
 @Composable
 private fun MineMenuRow(entry: MineEntry, onClick: () -> Unit) {
+    if (LocalUiStyle.current == AppUiStyle.Miuix) {
+        SettingClickRow(
+            title = entry.title,
+            subtitle = entry.subtitle,
+            onClick = onClick,
+        )
+        return
+    }
     // M3 行样式（task m3-mine-settings）：标题 + 独立副标题（账号状态）两段式 + 右侧 chevron；
     // 保持平铺列表（用户决策：不做标题与分组）。
     Row(

@@ -8,4 +8,6 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
     // Kotlin 官方 Compose 编译器插件：与 Kotlin 同版本，供 app 模块应用。
     alias(libs.plugins.kotlin.compose) apply false
+    // KSP2：替代旧版 kapt 供 Room 编译期代码生成（兼容 Kotlin 2.4+）。
+    alias(libs.plugins.ksp) apply false
 }

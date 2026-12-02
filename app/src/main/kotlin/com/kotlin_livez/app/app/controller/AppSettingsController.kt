@@ -39,6 +39,8 @@ class AppSettingsController(
         private const val USER_SHIELD_PREFIX = "user:"
         const val kUpdateChannelGitee = "gitee"
         const val kUpdateChannelGithub = "github"
+        const val kUiStyleMiuix = "miuix"
+        const val kUiStyleMaterial3 = "material3"
         const val kGlobalUserShieldSiteId = "__all__"
         const val kDanmuDedupeModeUser = 0
         const val kDanmuDedupeModeStrict = 1
@@ -272,9 +274,17 @@ class AppSettingsController(
     private val _amoledBlack = MutableStateFlow(false)
     val amoledBlack: StateFlow<Boolean> = _amoledBlack
 
+    /** 界面风格：miuix（默认，HyperOS 风格）/ material3（随时热切换）。 */
+    private val _uiStyle = MutableStateFlow(kUiStyleMiuix)
+    val uiStyle: StateFlow<String> = _uiStyle
+
     /** 悬浮底栏开关：开启后竖屏底部导航栏切换为悬浮胶囊样式。 */
     private val _floatingBottomBar = MutableStateFlow(false)
     val floatingBottomBar: StateFlow<Boolean> = _floatingBottomBar
+
+    /** 底栏毛玻璃开关（默认关闭）：仅 Miuix + 悬浮底栏 + Android 12+ 下启用实时模糊。 */
+    private val _bottomBarBlur = MutableStateFlow(false)
+    val bottomBarBlur: StateFlow<Boolean> = _bottomBarBlur
 
     private val _bilibiliLoginTip = MutableStateFlow(true)
     val bilibiliLoginTip: StateFlow<Boolean> = _bilibiliLoginTip
@@ -536,8 +546,12 @@ class AppSettingsController(
         _styleColor.value = localStorage.getValue(LocalStorageService.kStyleColor, 0xff3498db.toInt())
         _isDynamic.value = localStorage.getValue(LocalStorageService.kIsDynamic, false)
         _amoledBlack.value = localStorage.getValue(LocalStorageService.kAmoledBlack, false)
+        val storedUiStyle = localStorage.getValue(LocalStorageService.kUiStyle, kUiStyleMiuix)
+        _uiStyle.value = if (storedUiStyle == kUiStyleMaterial3) kUiStyleMaterial3 else kUiStyleMiuix
         _floatingBottomBar.value =
             localStorage.getValue(LocalStorageService.kFloatingBottomBar, false)
+        _bottomBarBlur.value =
+            localStorage.getValue(LocalStorageService.kBottomBarBlur, false)
         // 更新渠道：只接受已知渠道，历史脏值回落 gitee（默认渠道）
         val storedChannel = localStorage.getValue(
             LocalStorageService.kUpdateChannel,
@@ -1011,9 +1025,20 @@ class AppSettingsController(
         localStorage.setValue(LocalStorageService.kAmoledBlack, e)
     }
 
+    fun setUiStyle(value: String) {
+        val normalized = if (value == kUiStyleMaterial3) kUiStyleMaterial3 else kUiStyleMiuix
+        _uiStyle.value = normalized
+        localStorage.setValue(LocalStorageService.kUiStyle, normalized)
+    }
+
     fun setFloatingBottomBar(e: Boolean) {
         _floatingBottomBar.value = e
         localStorage.setValue(LocalStorageService.kFloatingBottomBar, e)
+    }
+
+    fun setBottomBarBlur(e: Boolean) {
+        _bottomBarBlur.value = e
+        localStorage.setValue(LocalStorageService.kBottomBarBlur, e)
     }
 
     /** 更新渠道（只允许 gitee / github，其余值忽略）。 */

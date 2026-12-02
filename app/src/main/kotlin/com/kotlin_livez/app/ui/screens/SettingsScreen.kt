@@ -3,28 +3,21 @@ package com.kotlin_livez.app.ui.screens
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,22 +25,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kotlin_livez.app.app.controller.AppSettingsController
 import com.kotlin_livez.app.di.ServiceContainer
-import com.kotlin_livez.app.services.MpvOptionsService
 import com.kotlin_livez.app.modules.settings.other.OtherSettingsController
+import com.kotlin_livez.app.services.MpvOptionsService
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppSingleChoiceDialog
 import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SettingSectionTitle
 import com.kotlin_livez.app.ui.components.SettingSwitchRow
-import com.kotlin_livez.app.ui.components.performSettingClickHaptic
 import com.kotlin_livez.app.ui.theme.CustomIcons
 
 /**
@@ -78,12 +69,15 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     val danmuBubble by settings.danmuBubble.collectAsStateWithLifecycle()
     // 动态取色开关（外观分组；API < 31 无 Monet，禁用并提示）
     val isDynamic by settings.isDynamic.collectAsStateWithLifecycle()
-    // 深色模式三态（0 跟随系统/1 浅色/2 深色）+ 纯黑主题开关（task 08-29-dark-mode）
+    // 深色模式三态（0 跟随系统/1 浅色/2 深色）+ 纯黑主题 + 界面风格 + 悬浮底栏/毛玻璃
     val themeMode by settings.themeMode.collectAsStateWithLifecycle()
     val amoledBlack by settings.amoledBlack.collectAsStateWithLifecycle()
+    val uiStyle by settings.uiStyle.collectAsStateWithLifecycle()
     val floatingBottomBar by settings.floatingBottomBar.collectAsStateWithLifecycle()
+    val bottomBarBlur by settings.bottomBarBlur.collectAsStateWithLifecycle()
 
     // 单选对话框显隐
+    var showUiStyleDialog by remember { mutableStateOf(false) }
     var showThemeModeDialog by remember { mutableStateOf(false) }
     var showMpvProfileDialog by remember { mutableStateOf(false) }
     var showQualityLevelDialog by remember { mutableStateOf(false) }
@@ -134,6 +128,11 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
         ) {
         SettingSectionTitle("外观")
         SettingGroupCard {
+            SettingClickRow(
+                title = "界面风格",
+                subtitle = uiStyleLabel(uiStyle),
+                onClick = { showUiStyleDialog = true },
+            )
             // 深色模式（task 08-29-dark-mode）：三态单选，选中即生效（MainActivity 统一
             // 解析并驱动主题与系统栏）；副标题显示当前模式
             SettingClickRow(
@@ -152,9 +151,9 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
             SettingSwitchRow(
                 title = "动态取色",
                 subtitle = if (Build.VERSION.SDK_INT >= 31) {
-                    "跟随系统壁纸提取主题色；关闭使用 M3 默认色板"
+                    "跟随系统壁纸提取主题色；关闭使用默认色板"
                 } else {
-                    "动态取色仅 Android 12+ 支持，当前系统使用 M3 默认色板"
+                    "动态取色仅 Android 12+ 支持，当前系统使用默认色板"
                 },
                 checked = isDynamic,
                 // Android 12 以下无 Monet API，开关禁用（主副标题灰显）
@@ -166,6 +165,21 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                 subtitle = "竖屏底部导航栏改为悬浮胶囊样式",
                 checked = floatingBottomBar,
                 onChange = { settings.setFloatingBottomBar(it) },
+            )
+            val blurSupported = Build.VERSION.SDK_INT >= 31
+            val isMiuix = uiStyle == AppSettingsController.kUiStyleMiuix
+            val blurEnabled = blurSupported && isMiuix && floatingBottomBar
+            SettingSwitchRow(
+                title = "底栏毛玻璃",
+                subtitle = when {
+                    !blurSupported -> "实时毛玻璃仅 Android 12+ 支持"
+                    !isMiuix -> "仅 Miuix 界面风格下可用"
+                    !floatingBottomBar -> "开启「悬浮底栏」后生效"
+                    else -> "为 Miuix 悬浮底栏启用实时毛玻璃效果"
+                },
+                checked = bottomBarBlur,
+                enabled = blurEnabled,
+                onChange = { settings.setBottomBarBlur(it) },
             )
         }
 
@@ -253,62 +267,84 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    if (showAudioOutputDriverDialog) {
-        SingleChoiceDialog(
-            title = "音频输出驱动",
-            labels = OtherSettingsController.audioOutputDrivers.values.toList(),
-            values = OtherSettingsController.audioOutputDrivers.keys.toList(),
-            selectedValue = audioOutputDriver,
-            onSelect = { value ->
-                settings.setAudioOutputDriver(value)
-                showAudioOutputDriverDialog = false
-            },
-            onDismiss = { showAudioOutputDriverDialog = false },
-        )
-    }
+    AppSingleChoiceDialog(
+        show = showUiStyleDialog,
+        title = "界面风格",
+        labels = listOf("Miuix", "Material 3"),
+        values = listOf(
+            AppSettingsController.kUiStyleMiuix,
+            AppSettingsController.kUiStyleMaterial3,
+        ),
+        descriptions = listOf(
+            "HyperOS 视觉语言，连续曲率圆角与弹性交互",
+            "Material 3 经典基线界面风格",
+        ),
+        selectedValue = uiStyle,
+        onSelect = { value ->
+            settings.setUiStyle(value)
+            showUiStyleDialog = false
+        },
+        onDismiss = { showUiStyleDialog = false },
+    )
 
-    if (showThemeModeDialog) {
-        SingleChoiceDialog(
-            title = "深色模式",
-            labels = listOf("跟随系统", "浅色模式", "深色模式"),
-            values = listOf("0", "1", "2"),
-            selectedValue = themeMode.toString(),
-            onSelect = { value ->
-                settings.setTheme(value.toInt())
-                showThemeModeDialog = false
-            },
-            onDismiss = { showThemeModeDialog = false },
-        )
-    }
+    AppSingleChoiceDialog(
+        show = showAudioOutputDriverDialog,
+        title = "音频输出驱动",
+        labels = OtherSettingsController.audioOutputDrivers.values.toList(),
+        values = OtherSettingsController.audioOutputDrivers.keys.toList(),
+        selectedValue = audioOutputDriver,
+        onSelect = { value ->
+            settings.setAudioOutputDriver(value)
+            showAudioOutputDriverDialog = false
+        },
+        onDismiss = { showAudioOutputDriverDialog = false },
+    )
 
-    if (showMpvProfileDialog) {
-        SingleChoiceDialog(
-            title = "mpv 档位",
-            labels = MpvOptionsService.profileLabels.values.toList(),
-            values = MpvOptionsService.profileLabels.keys.toList(),
-            descriptions = MpvOptionsService.profileDescriptions.values.toList(),
-            selectedValue = mpvProfile,
-            onSelect = { value ->
-                settings.setMpvProfile(value)
-                showMpvProfileDialog = false
-            },
-            onDismiss = { showMpvProfileDialog = false },
-        )
-    }
+    AppSingleChoiceDialog(
+        show = showThemeModeDialog,
+        title = "深色模式",
+        labels = listOf("跟随系统", "浅色模式", "深色模式"),
+        values = listOf("0", "1", "2"),
+        selectedValue = themeMode.toString(),
+        onSelect = { value ->
+            settings.setTheme(value.toInt())
+            showThemeModeDialog = false
+        },
+        onDismiss = { showThemeModeDialog = false },
+    )
 
-    if (showQualityLevelDialog) {
-        SingleChoiceDialog(
-            title = "清晰度档位",
-            labels = listOf("最低", "中间", "最高"),
-            values = listOf("0", "1", "2"),
-            selectedValue = qualityLevel.toString(),
-            onSelect = { value ->
-                settings.setQualityLevel(value.toInt())
-                showQualityLevelDialog = false
-            },
-            onDismiss = { showQualityLevelDialog = false },
-        )
-    }
+    AppSingleChoiceDialog(
+        show = showMpvProfileDialog,
+        title = "mpv 档位",
+        labels = MpvOptionsService.profileLabels.values.toList(),
+        values = MpvOptionsService.profileLabels.keys.toList(),
+        descriptions = MpvOptionsService.profileDescriptions.values.toList(),
+        selectedValue = mpvProfile,
+        onSelect = { value ->
+            settings.setMpvProfile(value)
+            showMpvProfileDialog = false
+        },
+        onDismiss = { showMpvProfileDialog = false },
+    )
+
+    AppSingleChoiceDialog(
+        show = showQualityLevelDialog,
+        title = "清晰度档位",
+        labels = listOf("最低", "中间", "最高"),
+        values = listOf("0", "1", "2"),
+        selectedValue = qualityLevel.toString(),
+        onSelect = { value ->
+            settings.setQualityLevel(value.toInt())
+            showQualityLevelDialog = false
+        },
+        onDismiss = { showQualityLevelDialog = false },
+    )
+}
+
+/** 界面风格副标题文案。 */
+private fun uiStyleLabel(style: String): String = when (style) {
+    AppSettingsController.kUiStyleMaterial3 -> "Material 3"
+    else -> "Miuix（HyperOS 风格）"
 }
 
 /** 清晰度档位副标题文案（对齐旧版 qualityLevelLabel：0 最低 / 2 最高 / 其余中间）。 */
@@ -323,90 +359,4 @@ private fun themeModeLabel(mode: Int): String = when (mode) {
     1 -> "浅色模式"
     2 -> "深色模式"
     else -> "跟随系统"
-}
-
-/**
- * 单选对话框 —— 对应旧版 AlertDialog.setSingleChoiceItems：
- * 选中即生效并关闭；点击遮罩/取消键关闭不改值。
- */
-@Composable
-private fun SingleChoiceDialog(
-    title: String,
-    labels: List<String>,
-    values: List<String>,
-    selectedValue: String,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit,
-    /** 可选的选项描述（与 [labels] 同下标；非空时渲染为标题下方的说明文案）。 */
-    descriptions: List<String>? = null,
-) {
-    val view = LocalView.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = title) },
-        text = {
-            // 内容可滚动：驱动选项列表 20+ 项超出对话框高度，不滚动会裁切底部选项
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 400.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                labels.forEachIndexed { index, label ->
-                    val value = values[index]
-                    val selected = value == selectedValue
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            // 选中项：主题加深色圆条（药丸）+ 阴影覆盖，整行水平范围可点
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                if (selected) {
-                                    // 半透明主题色：灰化 + 玻璃质感（task m3-mine-settings 迭代）
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                                } else {
-                                    Color.Transparent
-                                },
-                            )
-                            .clickable {
-                                view.performSettingClickHaptic()
-                                onSelect(value)
-                            }
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                    ) {
-                        // onClick = null：点击统一由行处理（圆圈不再单独拦截手势）
-                        RadioButton(selected = selected, onClick = null)
-                        // 选中圈与文字之间留 12dp（task 10-22-mine-header-dialog-spacing）：
-                        // RadioButton 自带 48dp 触控区，文字此前紧贴圆圈边缘，观感像一个整体
-                        Spacer(Modifier.width(12.dp))
-                        val description = descriptions?.getOrNull(index)
-                        if (!description.isNullOrBlank()) {
-                            // 带描述：主标题 + 说明两段式（mpv 档位三档各带一行说明）
-                            Column {
-                                Text(
-                                    text = label,
-                                    fontSize = 15.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = description,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = label,
-                                fontSize = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {},
-    )
 }

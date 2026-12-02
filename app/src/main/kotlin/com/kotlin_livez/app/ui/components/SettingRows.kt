@@ -8,12 +8,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,18 +22,29 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kotlin_livez.app.ui.theme.AppUiStyle
+import com.kotlin_livez.app.ui.theme.LocalUiStyle
+import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
+import top.yukonga.miuix.kmp.basic.SmallTitle as MiuixSmallTitle
+import top.yukonga.miuix.kmp.extra.SuperArrow
+import top.yukonga.miuix.kmp.extra.SuperSwitch
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * Compose 版通用设置行 —— 对应旧 View 体系 `ui/SettingRows.kt` 的视觉规格。
- * Material 3 风格化（task 08-26-material3-ui-restyle）：颜色统一取
- * `MaterialTheme.colorScheme`（表面 surface / 正文 onSurface / 次级 onSurfaceVariant /
- * 占位 outline / 选中 primary），点击恢复默认 ripple（不再去涟漪）。
- * 供设置页使用；直播间弹幕设置等弹层（Batch 7）可复用。
+ * Compose 版通用设置行 —— 双界面风格自适应组件（Miuix / Material 3 随 [LocalUiStyle] 热切换）。
+ * - [AppUiStyle.Miuix]：直接委托 Miuix 原生 `SmallTitle` / `Card`（G2 连续曲率圆角）/
+ *   `SuperArrow` / `SuperSwitch` / `Slider`，完整还原 HyperOS 间距、排版与阻尼；
+ * - [AppUiStyle.Material3]：保留既有 Material 3 卡片与控件规格。
  */
 
-/** 分组标题：13sp primary 色（M3 下跟随主题/动态取色），上 14dp 下 4dp 左右 16dp。 */
+/** 分组标题：Miuix 走 `SmallTitle`，M3 走 13sp primary 色小标题。 */
 @Composable
 fun SettingSectionTitle(text: String, modifier: Modifier = Modifier) {
+    if (LocalUiStyle.current == AppUiStyle.Miuix) {
+        MiuixSmallTitle(text = text, modifier = modifier)
+        return
+    }
     Text(
         text = text,
         fontSize = 13.sp,
@@ -44,7 +55,7 @@ fun SettingSectionTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 可点击行：标题+副标题+右侧箭头 ›（对齐旧版 clickRow；默认 ripple + 点击轻震动反馈）。 */
+/** 可点击行：标题+副标题+右侧箭头；Miuix 走 `SuperArrow`，M3 走既有点击行。 */
 @Composable
 fun SettingClickRow(
     title: String,
@@ -54,6 +65,19 @@ fun SettingClickRow(
     enabled: Boolean = true,
 ) {
     val view = LocalView.current
+    if (LocalUiStyle.current == AppUiStyle.Miuix) {
+        SuperArrow(
+            title = title,
+            summary = subtitle.ifEmpty { null },
+            enabled = enabled,
+            onClick = {
+                view.performSettingClickHaptic()
+                onClick()
+            },
+            modifier = modifier,
+        )
+        return
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -75,12 +99,9 @@ fun SettingClickRow(
 }
 
 /**
- * 开关行：标题+副标题+右侧 Switch（对齐旧版 switchRow；选中态用 primary）。
- *
- * 整行 `toggleable`（本任务）：点击行任意位置（含右侧留白）都能切换，提升大屏/单手可达性；
- * `Role.Switch` 让无障碍读到「开关」语义。**回调只在行上挂一次** —— Switch 自身的
- * `onCheckedChange` 传 null（避免「点开关」时行 toggleable 与开关回调双触发；
- * Switch 仍按 `enabled` 正常显隐灰显）。切换时触发触感震动反馈。
+ * 开关行：标题+副标题+右侧开关。
+ * - Miuix 模式下 `SuperSwitch` 内置 `ToggleOn/ToggleOff` 触感，不再叠加 `performSettingToggleHaptic` 防双震；
+ * - M3 模式下整行 `toggleable` + 线性马达触感，Switch 自身 `onCheckedChange = null` 防双重回调。
  */
 @Composable
 fun SettingSwitchRow(
@@ -91,6 +112,17 @@ fun SettingSwitchRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    if (LocalUiStyle.current == AppUiStyle.Miuix) {
+        SuperSwitch(
+            checked = checked,
+            onCheckedChange = onChange,
+            title = title,
+            summary = subtitle.ifEmpty { null },
+            enabled = enabled,
+            modifier = modifier,
+        )
+        return
+    }
     val view = LocalView.current
     Row(
         modifier = modifier
@@ -123,10 +155,7 @@ fun SettingSwitchRow(
     }
 }
 
-/**
- * 数值滑杆行：标题+副标题+下方 Slider。
- * 当前设置页未使用（旧版无此行型）；供后续弹幕设置弹层（Batch 7）等数值调节场景复用。
- */
+/** 数值滑杆行：标题+副标题+下方滑杆；Miuix 走圆润厚轨滑杆，M3 走标准 Slider。 */
 @Composable
 fun SettingSliderRow(
     title: String,
@@ -136,6 +165,7 @@ fun SettingSliderRow(
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
 ) {
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp),
@@ -143,12 +173,21 @@ fun SettingSliderRow(
         ) {
             SettingRowTexts(title = title, subtitle = subtitle, modifier = Modifier.weight(1f))
         }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = valueRange,
-            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-        )
+        if (isMiuix) {
+            MiuixSlider(
+                value = value,
+                onValueChange = onValueChange,
+                valueRange = valueRange,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            )
+        } else {
+            Slider(
+                value = value,
+                onValueChange = onValueChange,
+                valueRange = valueRange,
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+            )
+        }
     }
 }
 
@@ -160,14 +199,15 @@ private fun SettingRowTexts(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     Column(modifier = modifier) {
         Text(
             text = title,
-            fontSize = 15.sp,
+            fontSize = if (isMiuix) 16.sp else 15.sp,
             color = if (enabled) {
-                MaterialTheme.colorScheme.onSurface
+                if (isMiuix) MiuixTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface
             } else {
-                MaterialTheme.colorScheme.outline
+                if (isMiuix) MiuixTheme.colorScheme.disabledOnSurface else MaterialTheme.colorScheme.outline
             },
         )
         if (subtitle.isNotEmpty()) {
@@ -175,26 +215,38 @@ private fun SettingRowTexts(
                 text = subtitle,
                 fontSize = 12.sp,
                 color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    if (isMiuix) {
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 } else {
-                    MaterialTheme.colorScheme.outline
+                    if (isMiuix) MiuixTheme.colorScheme.disabledOnSurface else MaterialTheme.colorScheme.outline
                 },
             )
         }
     }
 }
 
-
 /**
- * 分组卡片容器（Material 3 设置页风格，task m3-mine-settings）：圆角 12dp +
- * surfaceContainerLow 底，水平外边距 12dp。组内行不再自带背景，由本容器托底；
- * 与页面根底色（surface）形成 M3 分组层次。
+ * 分组卡片容器：
+ * - Miuix：使用 `Card`（G2 连续曲率圆角 + `surfaceContainer` 卡片底色）；
+ * - Material 3：12dp 圆角 + `surfaceContainerHigh`。
  */
 @Composable
 fun SettingGroupCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (LocalUiStyle.current == AppUiStyle.Miuix) {
+        MiuixCard(
+            modifier = modifier
+                .padding(horizontal = 12.dp)
+                .fillMaxWidth(),
+            content = content,
+        )
+        return
+    }
     Column(
         modifier = modifier
             .padding(horizontal = 12.dp)
@@ -206,10 +258,7 @@ fun SettingGroupCard(
 }
 
 /**
- * 带自定义尾部控件的行：标题 + 副标题 + 右侧任意控件（task 10-21-settings-about-update-check）。
- *
- * 与 [SettingClickRow] 的区别：尾部不是箭头、整行也不可点击 —— 「当前版本」行右侧是
- * 「检查更新」按钮，点击目标必须只有按钮本身（整行可点会让「看版本号」也触发网络请求）。
+ * 带自定义尾部控件的行：标题 + 副标题 + 右侧任意控件（整行不可点击，仅右侧控件响应）。
  */
 @Composable
 fun SettingActionRow(
@@ -218,10 +267,11 @@ fun SettingActionRow(
     modifier: Modifier = Modifier,
     trailing: @Composable () -> Unit,
 ) {
+    val verticalPadding = if (LocalUiStyle.current == AppUiStyle.Miuix) 12.dp else 8.dp
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
+            .padding(start = 16.dp, top = verticalPadding, end = 12.dp, bottom = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SettingRowTexts(
