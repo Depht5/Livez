@@ -299,8 +299,9 @@ fun LiveRoomScreen(
     // （Android 15+ / 荣耀实测 mAppBounds=Rect(135, 0 - 2800, 1194)）。
     // 沉浸改造（用户反馈：状态栏/底部小白条区域纯白不统一）：MainActivity 已
     // enableEdgeToEdge()（edge-to-edge），本页不再切换 decorFits；
-    // 竖屏页面背景（根 Column）延伸覆盖状态栏区，靠根容器的 statusBarsPadding 避让内容
-    //（全屏隐藏系统栏后该 insets 为 0，padding 自动归零，视频铺满无影响）。
+    // 非全屏页面背景（根 Column）延伸覆盖状态栏区，靠根容器仅在非全屏态添加的
+    // statusBarsPadding 避让内容（全屏态不加 statusBarsPadding，切全屏当帧视频即铺满整屏，
+    // 不受系统栏隐藏动画期间的 insets 进度影响）。
     LaunchedEffect(isFullScreen) {
         val activity = context as? Activity ?: return@LaunchedEffect
         val window = activity.window
@@ -309,9 +310,13 @@ fun LiveRoomScreen(
             hasEnteredFullScreen = true
             // 运行时方向覆盖 Manifest portrait（configChanges 已声明 → 不 recreate）
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+            // 必须先设 behavior 再 hide()（task 12-02-first-fullscreen-status-bar-delay）：
+            // AOSP InsetsController.applyAnimation() 在 hide() 时把当前 systemBarsBehavior 快照进
+            // InternalAnimationControlListener.mBehavior；若启动后首次全屏仍为 BEHAVIOR_DEFAULT，
+            // 会走 1500ms 慢淡出分支（前 500ms 满不透明 + insets 恒定占位），而非 340ms 滑出。
             insetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
             // transient 栏图标明暗：全屏为黑色视频底，滑动呼出的临时系统栏需浅色图标
             //（false = 浅色图标）；否则深色图标在黑底上不可见。
             insetsController.isAppearanceLightStatusBars = false
@@ -1489,11 +1494,14 @@ fun LiveRoomScreen(
 
     // ---------- 根容器：宽屏（平板横屏）两列 / 窄屏单列 ----------
     // 背景色沿用原根容器写法：全屏黑底（刘海延伸区观感），竖屏主题底色。
+    // 仅非全屏应用 statusBarsPadding（task 12-02-first-fullscreen-status-bar-delay）：
+    // 全屏态去掉顶部状态栏内边距，切全屏当帧播放器即铺满整屏，避免系统栏隐藏动画期间
+    // Compose InsetsListener.onProgress 逐帧保留状态栏高度把播放器往下推。
     val rootModifier = modifier
         .liveRoomContainerSharedElement(siteId, roomId, alwaysEnable = true)
         .fillMaxSize()
         .background(if (isFullScreen) Color.Black else MaterialTheme.colorScheme.surface)
-        .statusBarsPadding()
+        .then(if (!isFullScreen) Modifier.statusBarsPadding() else Modifier)
 
     // 右侧面板宽度：原项目固定 300dp；此处加屏宽比例上限，避免小尺寸平板被面板吃掉过多
     val panelWidth = minOf(300.dp, LocalConfiguration.current.screenWidthDp.dp * 0.35f)
