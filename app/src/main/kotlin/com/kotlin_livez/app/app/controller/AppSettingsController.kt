@@ -272,6 +272,10 @@ class AppSettingsController(
     private val _amoledBlack = MutableStateFlow(false)
     val amoledBlack: StateFlow<Boolean> = _amoledBlack
 
+    /** 悬浮底栏开关：开启后竖屏底部导航栏切换为悬浮胶囊样式。 */
+    private val _floatingBottomBar = MutableStateFlow(false)
+    val floatingBottomBar: StateFlow<Boolean> = _floatingBottomBar
+
     private val _bilibiliLoginTip = MutableStateFlow(true)
     val bilibiliLoginTip: StateFlow<Boolean> = _bilibiliLoginTip
 
@@ -532,6 +536,8 @@ class AppSettingsController(
         _styleColor.value = localStorage.getValue(LocalStorageService.kStyleColor, 0xff3498db.toInt())
         _isDynamic.value = localStorage.getValue(LocalStorageService.kIsDynamic, false)
         _amoledBlack.value = localStorage.getValue(LocalStorageService.kAmoledBlack, false)
+        _floatingBottomBar.value =
+            localStorage.getValue(LocalStorageService.kFloatingBottomBar, false)
         // 更新渠道：只接受已知渠道，历史脏值回落 gitee（默认渠道）
         val storedChannel = localStorage.getValue(
             LocalStorageService.kUpdateChannel,
@@ -1003,6 +1009,11 @@ class AppSettingsController(
     fun setAmoledBlack(e: Boolean) {
         _amoledBlack.value = e
         localStorage.setValue(LocalStorageService.kAmoledBlack, e)
+    }
+
+    fun setFloatingBottomBar(e: Boolean) {
+        _floatingBottomBar.value = e
+        localStorage.setValue(LocalStorageService.kFloatingBottomBar, e)
     }
 
     /** 更新渠道（只允许 gitee / github，其余值忽略）。 */

@@ -54,6 +54,7 @@ class LocalStorageService(private val appContext: Context) {
         const val kMultiRoomCollapseChat = "MultiRoomCollapseChat"
         const val kThemeMode = "ThemeMode"
         const val kAmoledBlack = "AmoledBlack"
+        const val kFloatingBottomBar = "FloatingBottomBar"
         const val kDebugModeKey = "DebugMode"
         const val kDanmuSize = "DanmuSize"
         const val kDanmuSpeed = "DanmuSpeed"

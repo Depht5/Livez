@@ -68,6 +68,7 @@ import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.CompactSearchBar
 import com.kotlin_livez.app.ui.components.EmptyHint
 import com.kotlin_livez.app.ui.components.NetImage
+import com.kotlin_livez.app.ui.nav.LocalMainBottomOverlayPadding
 import com.kotlin_livez.app.ui.nav.liveRoomContainerSharedElement
 import com.kotlin_livez.app.ui.nav.liveRoomCoverSharedElement
 import com.kotlin_livez.app.ui.components.resolveLiveRoomGrid
@@ -208,12 +209,18 @@ fun FollowScreen(
             // task 08-29-chat-pin-bubble-follow-grid：关注页排版改为首页同款卡片网格）
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val spec = resolveLiveRoomGrid(maxWidth.value)
+                val bottomOverlayPadding = LocalMainBottomOverlayPadding.current
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(spec.columns),
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.surface),
-                    contentPadding = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 12.dp),
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        top = 4.dp,
+                        end = 12.dp,
+                        bottom = 12.dp + bottomOverlayPadding,
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {

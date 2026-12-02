@@ -13,13 +13,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -34,16 +37,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -54,10 +60,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -92,6 +103,7 @@ import com.kotlin_livez.app.ui.screens.SearchScreen
 import com.kotlin_livez.app.ui.screens.SettingsScreen
 import com.kotlin_livez.app.ui.screens.SyncDeviceScreen
 import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
 import com.kotlin_livez.app.ui.screens.WebLoginScreen
 
 /**
@@ -371,6 +383,16 @@ private class ShellState {
 }
 
 /**
+ * 悬浮底栏对主壳层各 Tab 滚动容器的额外底部避让高度：
+ * 仅在竖屏开启「悬浮底栏」时由 [MainShell] 下发「悬浮栏高度 + 底部留白 + 系统导航栏 inset」，
+ * 标准底栏、平板横屏侧栏及二级独立页面（搜索 / 分类详情 / 独立关注路由）保持默认 `0.dp`。
+ */
+val LocalMainBottomOverlayPadding = compositionLocalOf { 0.dp }
+
+private val BottomBarContentHeight = 64.dp
+private val FloatingBottomBarMargin = 12.dp
+
+/**
  * 主界面四 Tab 壳 —— 对应 Flutter `home_page.dart` 的底部导航结构
  * （task follow-tab-and-room-follow：加入「关注」Tab；Tab 顺序 首页/关注/分类/我的）。
  * 内容区 + 底栏；四个 Tab 均已迁移为 Compose Screen。
@@ -388,6 +410,10 @@ private fun MainShell(shell: ShellState) {
     // 各 Tab 的 rememberSaveable（选中站点/分页器位置）随之丢失。放在 MainShell 层
     // 则跨旋转存活，语义对齐 Dart 的 IndexedStack（pages 由控制器持有、旋转不丢）。
     val tabStateHolder = rememberSaveableStateHolder()
+
+    // 悬浮底栏开关（设置 → 外观 → 悬浮底栏；仅竖屏底栏生效，横屏侧栏不受影响）
+    val floatingBottomBar by ServiceContainer.appSettings.floatingBottomBar
+        .collectAsStateWithLifecycle()
 
     // 选中/重按的唯一入口（宽/窄两分支共用，避免映射逻辑写两遍）：
     // 对齐 Dart indexed_controller.setIndex —— 仅重复点击当前 Tab 才发射事件，
@@ -424,11 +450,35 @@ private fun MainShell(shell: ShellState) {
             }
         }
     } else {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.weight(1f)) {
-                MainTabContent(currentIndex, shell, tabStateHolder)
+        // 竖屏统一单层 Box 结构，确保切换「悬浮底栏」开关时 MainTabContent 位于唯一调用点、
+        // 不触发 Tab 子树重建：
+        // - 悬浮态：内容铺满全屏（底栏悬浮叠在上方），通过 LocalMainBottomOverlayPadding 让各
+        //   Tab 列表底部额外留白，滚到底部时末项能完整露出在悬浮栏上方；
+        // - 标准态：内容区底部留出标准底栏占位，LocalMainBottomOverlayPadding 保持 0.dp。
+        val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val contentBottomPadding = if (floatingBottomBar) 0.dp else BottomBarContentHeight + bottomInset
+        val overlayBottomPadding = if (floatingBottomBar) {
+            BottomBarContentHeight + FloatingBottomBarMargin + bottomInset
+        } else {
+            0.dp
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            CompositionLocalProvider(LocalMainBottomOverlayPadding provides overlayBottomPadding) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = contentBottomPadding),
+                ) {
+                    MainTabContent(currentIndex, shell, tabStateHolder)
+                }
             }
-            MainBottomBar(currentIndex, onSelectTab)
+            MainBottomBar(
+                currentIndex = currentIndex,
+                onSelect = onSelectTab,
+                floating = floatingBottomBar,
+                bottomInset = bottomInset,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 }
@@ -577,13 +627,22 @@ private fun MainNavigationRail(currentIndex: Int, onSelect: (Int) -> Unit) {
 }
 
 /**
- * 底部导航栏 —— 纯图标无文字（Home / HeartOutline / Category / Mine），内容区 64dp + 底部系统栏
- * inset（整体下移 4dp 保持原有视觉高度）；移除点击视觉水波纹（`indication = null`，保留
- * `onSelect` 中的线性马达触感反馈），单一胶囊背景（64dp × 32dp，`secondaryContainer`）在点击时
- * 经临界阻尼弹簧平滑滑动至目标选项（lambda `offset` 驱动绘制期重定位，动画帧零重组）。
+ * 底部导航栏 —— 图标 + 文字（首页 / 关注 / 分类 / 我的），支持标准贴底与悬浮胶囊两种形态：
+ * - 标准态：全宽贴底（64dp 内容区 + 底部系统栏 inset，surfaceContainer 底色）；
+ * - 悬浮态：离底 12dp + 系统栏 inset、左右留白 20dp（最大宽 360dp）的圆角胶囊
+ *   （`CircleShape`，外圆角 32dp 与内滑动胶囊 24dp 保持 8dp 同心边距；深色/纯黑主题下叠加
+ *   高阶容器底色与 1dp 细描边，避免融进暗色或纯黑背景）；
+ * 两种形态共用同一临界阻尼弹簧滑动胶囊指示器（lambda `offset` 驱动绘制期重定位，零重组）
+ * 与无水波纹点击（保留线性马达触感反馈）。
  */
 @Composable
-private fun MainBottomBar(currentIndex: Int, onSelect: (Int) -> Unit) {
+private fun MainBottomBar(
+    currentIndex: Int,
+    onSelect: (Int) -> Unit,
+    floating: Boolean,
+    bottomInset: Dp,
+    modifier: Modifier = Modifier,
+) {
     val titles = listOf("首页", "关注", "分类", "我的")
     val icons = listOf(
         CustomIcons.Home,
@@ -591,7 +650,7 @@ private fun MainBottomBar(currentIndex: Int, onSelect: (Int) -> Unit) {
         CustomIcons.Category,
         CustomIcons.Mine,
     )
-    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val isDark = LocalAppDarkTheme.current
     val animatedIndex by animateFloatAsState(
         targetValue = currentIndex.toFloat(),
         animationSpec = spring(
@@ -601,27 +660,66 @@ private fun MainBottomBar(currentIndex: Int, onSelect: (Int) -> Unit) {
         label = "mainBottomBarPill",
     )
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier
+    val surfaceModifier = if (floating) {
+        modifier
+            .padding(
+                start = 20.dp,
+                end = 20.dp,
+                bottom = bottomInset + FloatingBottomBarMargin,
+            )
+            .widthIn(max = 360.dp)
             .fillMaxWidth()
-            .height(64.dp + bottomInset),
+            .height(BottomBarContentHeight)
+    } else {
+        modifier
+            .fillMaxWidth()
+            .height(BottomBarContentHeight + bottomInset)
+    }
+    val containerColor = when {
+        !floating -> MaterialTheme.colorScheme.surfaceContainer
+        isDark -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val border = if (floating) {
+        BorderStroke(
+            width = if (isDark) 1.dp else 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.6f else 0.5f),
+        )
+    } else {
+        null
+    }
+
+    Surface(
+        color = containerColor,
+        shape = if (floating) CircleShape else RectangleShape,
+        shadowElevation = if (floating) 8.dp else 0.dp,
+        border = border,
+        modifier = surfaceModifier,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = bottomInset),
+                .then(
+                    if (floating) {
+                        Modifier.padding(horizontal = 8.dp)
+                    } else {
+                        Modifier.padding(bottom = bottomInset)
+                    },
+                ),
         ) {
             BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .offset(y = 4.dp),
+                modifier = Modifier.fillMaxSize(),
             ) {
                 val slotCount = titles.size
                 val density = LocalDensity.current
-                val pillWidth = 64.dp
-                val pillHeight = 32.dp
-                val slotWidthPx = with(density) { (maxWidth / slotCount).toPx() }
+                val slotWidth = maxWidth / slotCount
+                val pillWidth = if (floating) {
+                    slotWidth
+                } else {
+                    (slotWidth - 12.dp).coerceIn(48.dp, 76.dp)
+                }
+                val pillHeight = 48.dp
+                val slotWidthPx = with(density) { slotWidth.toPx() }
                 val pillWidthPx = with(density) { pillWidth.toPx() }
 
                 Box(
@@ -638,7 +736,7 @@ private fun MainBottomBar(currentIndex: Int, onSelect: (Int) -> Unit) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     titles.forEachIndexed { index, title ->
                         val selected = currentIndex == index
-                        val iconTint by animateColorAsState(
+                        val contentTint by animateColorAsState(
                             targetValue = if (selected) {
                                 MaterialTheme.colorScheme.onSecondaryContainer
                             } else {
@@ -658,12 +756,27 @@ private fun MainBottomBar(currentIndex: Int, onSelect: (Int) -> Unit) {
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                imageVector = icons[index],
-                                contentDescription = title,
-                                tint = iconTint,
-                                modifier = Modifier.size(24.dp),
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = icons[index],
+                                    contentDescription = null,
+                                    tint = contentTint,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = title,
+                                    color = contentTint,
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
                 }

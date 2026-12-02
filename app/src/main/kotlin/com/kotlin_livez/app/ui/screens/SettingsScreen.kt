@@ -81,6 +81,7 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     // 深色模式三态（0 跟随系统/1 浅色/2 深色）+ 纯黑主题开关（task 08-29-dark-mode）
     val themeMode by settings.themeMode.collectAsStateWithLifecycle()
     val amoledBlack by settings.amoledBlack.collectAsStateWithLifecycle()
+    val floatingBottomBar by settings.floatingBottomBar.collectAsStateWithLifecycle()
 
     // 单选对话框显隐
     var showThemeModeDialog by remember { mutableStateOf(false) }
@@ -159,6 +160,12 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                 // Android 12 以下无 Monet API，开关禁用（主副标题灰显）
                 enabled = Build.VERSION.SDK_INT >= 31,
                 onChange = { settings.setIsDynamic(it) },
+            )
+            SettingSwitchRow(
+                title = "悬浮底栏",
+                subtitle = "竖屏底部导航栏改为悬浮胶囊样式",
+                checked = floatingBottomBar,
+                onChange = { settings.setFloatingBottomBar(it) },
             )
         }
 

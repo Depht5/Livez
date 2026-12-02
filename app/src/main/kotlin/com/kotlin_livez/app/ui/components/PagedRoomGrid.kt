@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kotlin_livez.app.app.controller.BasePageController
+import com.kotlin_livez.app.ui.nav.LocalMainBottomOverlayPadding
 import com.kotlin_livez.app.ui.nav.sharedElementBlockedIndexes
 import com.kotlin_livez.core.model.LiveRoomItem
 import kotlinx.coroutines.flow.first
@@ -305,13 +306,19 @@ fun <T> PagedRoomGridCore(
             // 恢复为与 `CategoryScreen` 同构的「常驻网格 + 上层 `when` 覆盖层」：三态互斥、语义与
             // Crossfade 版本逐条一致（pageError → 错误；pageEmpty → 空态；
             // pageLoading && list.isEmpty() → 首屏转圈；其余 = 网格 + 顶部下拉指示器）。
+            val bottomOverlayPadding = LocalMainBottomOverlayPadding.current
             Box(modifier = Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(spec.columns),
                     state = gridState,
                     // 边缘由 contentPadding 承担、列间/行间用 spacing 表达
                     //（替代现版 GridSpacingDecoration 语义；水平 12dp 对齐 Dart edgeInsetsA12）
-                    contentPadding = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 12.dp),
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        top = 4.dp,
+                        end = 12.dp,
+                        bottom = 12.dp + bottomOverlayPadding,
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize(),

@@ -47,6 +47,7 @@ import com.kotlin_livez.app.ui.components.NetImage
 import com.kotlin_livez.app.ui.components.LocalPagerTransitionActive
 import com.kotlin_livez.app.ui.components.SitePagerTabs
 import com.kotlin_livez.app.ui.components.ViewportWidthBox
+import com.kotlin_livez.app.ui.nav.LocalMainBottomOverlayPadding
 import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
 import com.kotlin_livez.app.ui.theme.cardContainerColor
 import com.kotlin_livez.core.model.LiveSubCategory
@@ -309,6 +310,7 @@ private fun CategorySiteGrid(
                 )
             },
         ) {
+            val bottomOverlayPadding = LocalMainBottomOverlayPadding.current
             Box(modifier = Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
@@ -316,7 +318,12 @@ private fun CategorySiteGrid(
                     // 边缘由 contentPadding 承担（对齐现版 recycler padding 12dp）、
                     // 列间/行间统一 8dp（对齐现版 CategorySpacingDecoration 的对称间距语义；
                     // 标题行的上下 8dp 间距也由此表达）
-                    contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        top = 12.dp,
+                        end = 12.dp,
+                        bottom = 12.dp + bottomOverlayPadding,
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize(),

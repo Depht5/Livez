@@ -46,6 +46,7 @@ import com.kotlin_livez.app.R
 import com.kotlin_livez.app.services.LogCaptureService
 import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.SettingGroupCard
+import com.kotlin_livez.app.ui.nav.LocalMainBottomOverlayPadding
 import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
 import com.kotlin_livez.core.update.VersionName
 
@@ -127,6 +128,7 @@ fun MineScreen(modifier: Modifier = Modifier) {
                 )
             }
         }
+        Spacer(Modifier.height(12.dp + LocalMainBottomOverlayPadding.current))
     }
 
     if (showLogDialog) {
