@@ -36,10 +36,10 @@ android {
         // targetSdk 35（Android 15）：强制 edge-to-edge（本 app 已全局 e2e，无行为回归预期）；
         // 系统栏 setter（statusBarColor/navigationBarColor）在 35 弃用，已迁移 enableEdgeToEdge()。
         targetSdk = 35
-        // 功能版本 0.2.7：新增弹幕屏蔽管理页（含分平台用户屏蔽与播放页无缝跳转）、
-        // 直播间设置 Tab 卡片布局对齐、全设置项与底栏线性马达触感反馈、修复首次全屏状态栏延迟隐藏。
-        versionCode = 36
-        versionName = "0.2.7"
+        // 功能版本 0.2.8：新增聊天区消息长按可拉动操作菜单（屏蔽弹幕内容/屏蔽用户/复制弹幕）与
+        // 直播间菜单「播放信息」实时诊断弹窗。
+        versionCode = 37
+        versionName = "0.2.8"
     }
 
     compileOptions {
