@@ -15,7 +15,6 @@ import com.kotlin_livez.core.interfaces.LiveSite
 import com.kotlin_livez.core.model.LiveAnchorItem
 import com.kotlin_livez.core.model.LiveCategory
 import com.kotlin_livez.core.model.LiveCategoryResult
-import com.kotlin_livez.core.model.LiveContributionRankItem
 import com.kotlin_livez.core.model.LivePlayQuality
 import com.kotlin_livez.core.model.LivePlayUrl
 import com.kotlin_livez.core.model.LiveRoomDetail
@@ -1356,168 +1355,11 @@ class DouyinSite : LiveSite() {
     }
 
     // -------------------------------------------------------------------
-    // SC 与贡献榜
+    // SC
     // -------------------------------------------------------------------
 
     override suspend fun superChatMessage(roomId: String, detail: LiveRoomDetail?): List<LiveSuperChatMessage> {
         return emptyList()
-    }
-
-    override suspend fun contributionRank(roomId: String, detail: LiveRoomDetail?): List<LiveContributionRankItem> {
-        val roomDetail = detail ?: roomDetail(roomId)
-        val webRid = if (roomDetail.roomId.isNotEmpty()) roomDetail.roomId else roomId
-        val danmakuArgs = roomDetail.danmakuData as? DouyinDanmakuArgs
-
-        val roomInfo = getRoomDataByApi(webRid)
-        val roomList = roomInfo["data"]?.jsonArray ?: JsonArray(emptyList())
-        if (roomList.isEmpty()) {
-            return emptyList()
-        }
-        val roomData = roomList.first().jsonObject
-        val owner = roomData["owner"]?.jsonObject ?: roomInfo["user"]?.jsonObject ?: JsonObject(emptyMap())
-        val anchorId = owner["id_str"].str().ifEmpty { owner["id"].str() }
-        val secAnchorId = owner["sec_uid"].str()
-        val realRoomId = danmakuArgs?.roomId ?: roomData["id_str"].str()
-        if (anchorId.isEmpty() || secAnchorId.isEmpty() || realRoomId.isEmpty()) {
-            return emptyList()
-        }
-
-        val requestHeader = getRequestHeaders().toMutableMap()
-        requestHeader["Referer"] = "https://live.douyin.com/$webRid"
-
-        val uri = buildUrl(
-            "https://live.douyin.com/webcast/ranklist/audience/",
-            mapOf(
-                "aid" to "6383",
-                "app_name" to "douyin_web",
-                "live_id" to "1",
-                "device_platform" to "web",
-                "language" to "zh-CN",
-                "enter_from" to "link_share",
-                "cookie_enabled" to "true",
-                "screen_width" to "1920",
-                "screen_height" to "1080",
-                "browser_language" to "zh-CN",
-                "browser_platform" to "Win32",
-                "browser_name" to "Chrome",
-                "browser_version" to "125.0.0.0",
-                "os_name" to "Windows",
-                "os_version" to "10",
-                "webcast_sdk_version" to "2450",
-                "room_id" to realRoomId,
-                "anchor_id" to anchorId,
-                "sec_anchor_id" to secAnchorId,
-                "ignoreToast" to "true",
-                "rank_type" to "30",
-                "msToken" to "",
-            ),
-        )
-        val requestUrl = DouyinSign.getAbogusUrlWithMsToken(uri, kDefaultUserAgent)
-        val result = HttpClient.getJson(
-            requestUrl,
-            header = requestHeader,
-        )
-        val items = result?.jsonObject?.get("data")?.jsonObject?.get("ranks")?.jsonArray
-            ?: JsonArray(emptyList())
-        return items.mapIndexedNotNull { index, item ->
-            val obj = item.jsonObject
-            val user = obj["user"]?.jsonObject ?: JsonObject(emptyMap())
-            val payGrade = user["pay_grade"]?.jsonObject ?: JsonObject(emptyMap())
-            val fansData = user["fans_club"]?.jsonObject?.get("data")?.jsonObject ?: JsonObject(emptyMap())
-            val userLevel = payGrade["level"].str().toIntOrNull()
-            val fansLevel = fansData["level"].str().toIntOrNull()
-            val scoreText = resolveDouyinRankScore(obj)
-            val scoreDescription = obj["score_description"].str().trim()
-            val exactlyScore = obj["exactly_score"].str().trim()
-            val scoreDetail = when {
-                scoreDescription.isNotEmpty() && scoreDescription != scoreText -> scoreDescription
-                exactlyScore.isNotEmpty() && exactlyScore != scoreText -> exactlyScore
-                else -> {
-                    val gapDescription = obj["gap_description"].str().trim()
-                    if (gapDescription.isEmpty()) null else gapDescription
-                }
-            }
-
-            val itemUserName = user["nickname"].str()
-            if (itemUserName.trim().isEmpty()) {
-                return@mapIndexedNotNull null
-            }
-
-            LiveContributionRankItem(
-                rank = resolveDouyinRank(obj, index),
-                userName = itemUserName,
-                avatar = firstImageUrl(user["avatar_thumb"]),
-                scoreText = scoreText,
-                scoreDetail = scoreDetail,
-                userLevel = userLevel,
-                userLevelText = if (userLevel == null || userLevel <= 0) null else "财富 $userLevel",
-                userLevelIcon = firstImageUrl(payGrade["new_im_icon_with_level"]),
-                fansLevel = fansLevel,
-                fansName = fansData["club_name"].str(),
-                fansIcon = pickDouyinBadgeIcon(fansData["badge"]?.jsonObject?.get("icons")),
-            )
-        }
-    }
-
-    private fun resolveDouyinRank(item: JsonObject, index: Int): Int {
-        val parsed = item["rank"].str().toIntOrNull()
-        if (parsed == null || parsed <= 0) {
-            return index + 1
-        }
-        if (parsed == 1 && index > 0) {
-            return index + 1
-        }
-        return parsed
-    }
-
-    private fun firstImageUrl(data: JsonElement?): String {
-        if (data !is JsonObject) {
-            return ""
-        }
-        val urls = data["url_list"]?.jsonArray
-        if (urls != null && urls.isNotEmpty()) {
-            return urls.first().str()
-        }
-        return ""
-    }
-
-    private fun pickDouyinBadgeIcon(icons: JsonElement?): String? {
-        if (icons !is JsonObject) {
-            return null
-        }
-        for (key in listOf("4", "3", "2", "1", "0")) {
-            val url = firstImageUrl(icons[key])
-            if (url.isNotEmpty()) {
-                return url
-            }
-        }
-        for (value in icons.values) {
-            val url = firstImageUrl(value)
-            if (url.isNotEmpty()) {
-                return url
-            }
-        }
-        return null
-    }
-
-    private fun resolveDouyinRankScore(item: JsonObject): String {
-        val exactlyScore = item["exactly_score"].str().trim()
-        if (exactlyScore.isNotEmpty()) {
-            return exactlyScore
-        }
-        val scoreDescription = item["score_description"].str().trim()
-        if (scoreDescription.isNotEmpty()) {
-            return scoreDescription
-        }
-        val score = item["score"].str().trim()
-        if (score.isNotEmpty()) {
-            return score
-        }
-        val delta = item["delta"].str().trim()
-        if (delta.isNotEmpty()) {
-            return delta
-        }
-        return "0"
     }
 
     // -------------------------------------------------------------------

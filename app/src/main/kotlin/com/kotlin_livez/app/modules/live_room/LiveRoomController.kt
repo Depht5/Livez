@@ -144,12 +144,6 @@ class LiveRoomController(
     private val _superChats = MutableStateFlow<List<LiveSuperChatMessage>>(emptyList())
     val superChats: StateFlow<List<LiveSuperChatMessage>> = _superChats
 
-    private val _contributionRankLoading = MutableStateFlow(false)
-    val contributionRankLoading: StateFlow<Boolean> = _contributionRankLoading
-
-    private val _contributionRankFetched = MutableStateFlow(false)
-    val contributionRankFetched: StateFlow<Boolean> = _contributionRankFetched
-
     /** 是否禁用自动滚动（对应 Dart disableAutoScroll） */
     private val _disableAutoScroll = MutableStateFlow(false)
     val disableAutoScroll: StateFlow<Boolean> = _disableAutoScroll
@@ -347,11 +341,6 @@ class LiveRoomController(
                 _errorMsg.value = ""
                 _error.value = null
                 errorStackTrace = null
-                // 贡献榜状态同属「新会话复位」：本入口由 create/refreshRoom/resetRoom 共用，
-                // 必须回到「尚未开始请求」（loading=false / fetched=false），再由随后的
-                // `fetchContributionRank()` 推进到「请求中 → 已结束」。UI 正是靠 fetched=false
-                // 显示转圈，否则首帧会先闪一下「暂无贡献榜数据」。
-                clearContributionRankState()
                 cancelRoomBoundJobs()
                 // 先摘除所有权再 stop，防止另一轮 load 将迟到的旧实例当成当前实例。
                 liveDanmaku?.also {
@@ -379,9 +368,6 @@ class LiveRoomController(
 
                 appSettings.saveLastLiveRoom(siteId = targetSite.id, roomId = roomId)
                 getSuperChatMessage(silent = true)
-                if (appSettings.contributionRankEnable.value) {
-                    fetchContributionRank()
-                }
                 if (!isCurrentLoad(restarted)) return@launch
 
                 addHistory()
@@ -1098,10 +1084,9 @@ class LiveRoomController(
         // 手动刷新属于新会话：连续失败计数与恢复风暴窗口一并重置。
         resetPlaybackRecoveryBookkeeping()
         cancelRoomBoundJobs()
-        // 清空 SC/贡献榜/去重状态（对应 Dart refreshRoom）
+        // 清空 SC/去重状态（对应 Dart refreshRoom）
         _superChats.value = emptyList()
         superChatFingerprints.clear()
-        clearContributionRankState()
         clearDanmakuSessionState()
         liveDanmaku?.also {
             liveDanmaku = null
@@ -1597,45 +1582,6 @@ class LiveRoomController(
         }
     }
 
-    /* ---------- 贡献榜（对应 Dart fetchContributionRank/清理） ---------- */
-
-    fun fetchContributionRank() {
-        val loadGeneration = _loadGeneration
-        val roomDetail = _detail.value ?: return
-        val currentSite = site ?: return
-        if (_contributionRankLoading.value || !_contributionRankFetched.value) {
-            _contributionRankLoading.value = true
-        }
-        scope.launch {
-            try {
-                val users = withContext(Dispatchers.IO) {
-                    currentSite.liveSite.contributionRank(roomDetail.roomId, roomDetail)
-                }
-                if (!isCurrentLoad(loadGeneration)) return@launch
-                _contributionRankLoading.value = false
-                _contributionRankFetched.value = true
-                contributionRankUsers.value = users
-            } catch (e: Exception) {
-                if (isCurrentLoad(loadGeneration)) {
-                    Log.logPrint(e)
-                    _contributionRankLoading.value = false
-                    // 请求已结束（无论成败）：必须一并置 fetched，让 UI 从「转圈」落到空态。
-                    // 只清 loading 的话，UI 的 `!fetched && !loadError` 会在接口异常时永久转圈。
-                    _contributionRankFetched.value = true
-                }
-            }
-        }
-    }
-
-    /** 贡献榜用户（对应 Dart contributionRankUsers，待 UI 层渲染）。 */
-    val contributionRankUsers = MutableStateFlow<List<com.kotlin_livez.core.model.LiveContributionRankItem>>(emptyList())
-
-    private fun clearContributionRankState() {
-        _contributionRankLoading.value = false
-        _contributionRankFetched.value = false
-        contributionRankUsers.value = emptyList()
-    }
-
     /* ---------- 历史记录与关注（对应 Dart addHistory/followUser/removeFollowUser） ---------- */
 
     fun addHistory() {
@@ -1763,7 +1709,6 @@ class LiveRoomController(
                     _messages.value = emptyList()
                     superChatFingerprints.clear()
                     _superChats.value = emptyList()
-                    clearContributionRankState()
                     clearDanmakuSessionState()
 
                     // 停止当前播放（对应 Dart player.stop()）

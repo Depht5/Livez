@@ -15,7 +15,6 @@ import com.kotlin_livez.core.interfaces.LiveSite
 import com.kotlin_livez.core.model.LiveAnchorItem
 import com.kotlin_livez.core.model.LiveCategory
 import com.kotlin_livez.core.model.LiveCategoryResult
-import com.kotlin_livez.core.model.LiveContributionRankItem
 import com.kotlin_livez.core.model.LivePlayQuality
 import com.kotlin_livez.core.model.LivePlayUrl
 import com.kotlin_livez.core.model.LiveRoomDetail
@@ -634,11 +633,6 @@ class HuyaSite : LiveSite() {
             "Huya headline $reason, roomId=$roomId, pidCandidates=${pidCandidates.joinToString(",")}"
         )
     }
-
-    override suspend fun contributionRank(
-        roomId: String,
-        detail: LiveRoomDetail?,
-    ): List<LiveContributionRankItem> = emptyList()
 
     /** 获取留言板超长留言（对应 Dart _fetchHeadLineMessages）。 */
     private suspend fun _fetchHeadLineMessages(pid: Long): List<LiveSuperChatMessage> {

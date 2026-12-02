@@ -156,7 +156,6 @@ import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
 import com.kotlin_livez.app.ui.theme.appThemeResolvedDark
 import com.kotlin_livez.app.ui.theme.LiveIndicatorRed
 import com.kotlin_livez.app.ui.theme.LiveOrange
-import com.kotlin_livez.core.model.LiveContributionRankItem
 import com.kotlin_livez.core.model.LiveMessage
 import com.kotlin_livez.core.model.LiveMessageType
 import com.kotlin_livez.core.model.LiveSuperChatMessage
@@ -176,7 +175,7 @@ import kotlin.math.roundToInt
  * 结构镜像：标题栏（返回「←」/标题 16sp medium 单行省略/「⋮」菜单）→
  * 视频区（AndroidView 包裹 MpvVideoView + DanmakuOverlayView 互操作；未开播黑底提示；
  * Compose 版 PlayerControlsOverlay 控制层 + pointerInput 手势）→ 信息区 →
- * 标签栏（聊天/SC(bilibili)/头条(huya)/关注/贡献榜(douyu 为亲密榜)/设置）→ 内容区。
+ * 标签栏（聊天/SC(bilibili)/头条(huya)/关注/设置）→ 内容区。
  *
  * 全屏切换：isFullScreen 为 UI 层状态（rememberSaveable 持久，等价原 onSaveInstanceState），
  * 全屏时隐藏竖屏布局区、系统栏隐藏 + SENSOR_LANDSCAPE 方向 + 刘海模式 SHORT_EDGES；
@@ -600,17 +599,6 @@ fun LiveRoomScreen(
     // 聊天消息列表（高频：100ms 批次）不在此订阅：下沉到聊天 Tab 内的 ChatTabSection
     // （task 10-20 R3.2）——全屏模式或非聊天 Tab 时 0 订阅、0 重组、0 滚动唤醒。
     val superChats by controller.superChats.collectAsStateWithLifecycle()
-    val contributionUsers by controller.contributionRankUsers.collectAsStateWithLifecycle()
-    // 贡献榜三态（task 10-18-ui-closure-leftovers-fixes-and-decisions）：「加载中」先于「空列表」
-    // 判定，避免在途请求期间显示「暂无贡献榜数据」。
-    // 但 loading 单独盖不住**首帧**：`fetchContributionRank` 在详情到位后才启动，此前 loading
-    // 仍是 false。故再订阅 fetched（请求是否已结束），二者合用即覆盖「尚未开始请求 → 请求中」全段；
-    // 详情本身报错时不转圈（页面已有错误层），直接落空态。
-    val contributionRankLoading by controller.contributionRankLoading.collectAsStateWithLifecycle()
-    val contributionRankFetched by controller.contributionRankFetched.collectAsStateWithLifecycle()
-    // 贡献榜开关（设置页「贡献榜」）：关闭时连 Tab 一并隐藏，对齐 Dart 上游
-    //（live_room_page.dart 开关关闭即不添加 contribution_rank 标签页）。
-    val contributionRankEnable by ServiceContainer.appSettings.contributionRankEnable.collectAsStateWithLifecycle()
     val qualites by controller.qualites.collectAsStateWithLifecycle()
     val qualityName by controller.currentQualityInfo.collectAsStateWithLifecycle()
     val lineName by controller.currentLineInfo.collectAsStateWithLifecycle()
@@ -955,12 +943,9 @@ fun LiveRoomScreen(
 
     /* ---------- 标签集合（无条件声明：进出全屏不丢选中态与聊天滚动位置）---------- */
 
-    val tabs = remember(siteId, contributionRankEnable) { buildTabEntries(siteId, contributionRankEnable) }
+    val tabs = remember(siteId) { buildTabEntries(siteId) }
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
-    // Tab 数量随贡献榜开关动态变化（关闭即少一项），下标必须夹取后再交给 TabRow/指示器/选中判定：
-    // 用户可能正停在最后一项（设置）时把开关关掉，selectedTabIndex 会越界。
-    // `lastIndex` 在空列表时为 -1，而 coerceIn(0, -1) 会抛异常，故 coerceAtLeast(0) 兜底
-    //（buildTabEntries 恒含聊天/关注/设置，空列表实际不会出现）。
+    // 下标夹取后再交给 TabRow/指示器/选中判定，避免切站或状态恢复导致越界。
     val safeTabIndex = selectedTabIndex.coerceIn(0, tabs.lastIndex.coerceAtLeast(0))
     // 内容分支同样用夹取后的下标：否则 selectedTabIndex 越界时 selectedKey 为 null，
     // 下面的 `when (selectedKey)` **没有 else 分支** ⇒ 指示器/高亮落在最后一项、
@@ -1439,7 +1424,7 @@ fun LiveRoomScreen(
     /** 标签栏 + 内容区片段：weight 需要 Column 作用域，故声明为 ColumnScope 扩展，
      *  由调用处的 Column 提供（宽屏右列 / 窄屏根列均满足）。 */
     val roomTabsAndContent: @Composable ColumnScope.() -> Unit = {
-        // 一律用夹取过的 safeTabIndex（Tab 数量随贡献榜开关变化，见声明处注释）
+        // 一律用夹取过的 safeTabIndex（见声明处注释）
         TabRow(
             selectedTabIndex = safeTabIndex,
             containerColor = MaterialTheme.colorScheme.surface,
@@ -1488,13 +1473,6 @@ fun LiveRoomScreen(
                         val target = Sites.allSites[follow.siteId] ?: return@FollowTabContent
                         controller.resetRoom(target, follow.roomId)
                     },
-                )
-                TAB_KEY_CONTRIBUTION_RANK -> ContributionRankTabContent(
-                    items = contributionUsers,
-                    // 三态：请求中，或「尚未开始请求且详情没报错」→ 转圈；其余（请求已结束、
-                    // 或详情失败）→ 「暂无贡献榜数据」。少了后一项首帧会闪空态，少了 !loadError
-                    // 则详情失败时会永远转圈。
-                    loading = contributionRankLoading || (!contributionRankFetched && !loadError),
                 )
                 TAB_KEY_SETTINGS -> SettingsTabContent(
                     controller = controller,
@@ -1870,21 +1848,16 @@ private fun readStartBrightness(context: Context): Float {
 private const val TAB_KEY_CHAT = "chat"
 private const val TAB_KEY_SUPER_CHAT = "super_chat"
 private const val TAB_KEY_FOLLOW = "follow"
-private const val TAB_KEY_CONTRIBUTION_RANK = "contribution_rank"
 private const val TAB_KEY_SETTINGS = "settings"
 
 /** 直播间标签项：key 用于内容切换，label 为展示文案（各平台叫法不同）。 */
 private data class RoomTab(val key: String, val label: String)
 
 /**
- * 标签集合：聊天 / SC（仅 bilibili 叫「SC」、huya 叫「头条」）/ 关注 /
- * 贡献榜（douyu 叫「亲密榜」，受设置开关 gate）/ 设置——对照原 buildTabEntries 1:1。
- *
- * @param contributionRankEnable 设置页「贡献榜」开关：关闭时不加贡献榜标签页，
- *        对齐 Dart 上游（live_room_page.dart 开关关闭即跳过该 Tab）。
- *        注意 Tab 数量因此会动态变化，调用处的选中下标必须夹取（见 safeTabIndex）。
+ * 标签集合：聊天 / SC（仅 bilibili 叫「SC」、huya 叫「头条」）/ 关注 / 设置
+ * （贡献榜/亲密榜已整体移除）。
  */
-private fun buildTabEntries(siteId: String, contributionRankEnable: Boolean): List<RoomTab> {
+private fun buildTabEntries(siteId: String): List<RoomTab> {
     val tabs = mutableListOf<RoomTab>()
     tabs += RoomTab(TAB_KEY_CHAT, "聊天")
     when (siteId) {
@@ -1892,12 +1865,6 @@ private fun buildTabEntries(siteId: String, contributionRankEnable: Boolean): Li
         Constant.kHuya -> tabs += RoomTab(TAB_KEY_SUPER_CHAT, "头条")
     }
     tabs += RoomTab(TAB_KEY_FOLLOW, "关注")
-    if (contributionRankEnable) {
-        tabs += RoomTab(
-            TAB_KEY_CONTRIBUTION_RANK,
-            if (siteId == Constant.kDouyu) "亲密榜" else "贡献榜",
-        )
-    }
     tabs += RoomTab(TAB_KEY_SETTINGS, "设置")
     return tabs
 }
@@ -1910,7 +1877,7 @@ private fun buildTabEntries(siteId: String, contributionRankEnable: Boolean): Li
  *
  * 效果：
  * - 全屏模式（`roomTabsAndContent` 整块不组合）⇒ 对 100ms 批次消息 **0 订阅 / 0 重组**；
- * - 停在 SC / 关注 / 贡献榜 / 设置 Tab ⇒ 分支不组合，同样 0 订阅；
+ * - 停在 SC / 关注 / 设置 Tab ⇒ 分支不组合，同样 0 订阅；
  * - 从全屏或其它 Tab 切回聊天时，本组件重新组合 → 订阅拿到当前列表 + effect 立即贴底。
  *
  * 跟随意图标志 `controller.disableAutoScroll` 由页面级拖动/贴底检测写入（见根函数注释）。
@@ -2175,93 +2142,6 @@ private fun SuperChatTabContent(items: List<LiveSuperChatMessage>) {
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-/* ---------- 贡献榜 Tab ---------- */
-
-/**
- * 贡献榜前三名徽章底盘色（金/银/铜）。
- * 就近定义于本文件的原因：主题常量集中在 `ui/theme/AppTheme.kt`，但该文件在
- * task 10-17-ui-material3-details-and-redesign 中由另一并行实现占用，故不新增主题常量。
- */
-private val RankGoldColor = Color(0xFFE6A700)
-private val RankSilverColor = Color(0xFF9E9E9E)
-private val RankBronzeColor = Color(0xFFB87333)
-
-/**
- * 贡献榜列表 —— 对齐原 ContributionRankAdapter，task 10-17-ui-material3-details-and-redesign
- * 升级：接入 [LiveRoomController.contributionRankLoading] 加载态、空状态提示、
- * 圆形头像 [LiveContributionRankItem.avatar]、前三名金/银/铜圆形序号徽章。
- *
- * @param loading 是否显示转圈——由调用处按控制器三态合成，即
- *        `contributionRankLoading || (!contributionRankFetched && !loadError)`：
- *        「请求中」与「尚未开始请求且详情没报错」都算加载中。加载中优先于空态，
- *        否则首帧会把「尚未返回」误显示成「暂无数据」；请求一旦结束（含失败）即落空态。
- */
-@Composable
-private fun ContributionRankTabContent(items: List<LiveContributionRankItem>, loading: Boolean) {
-    if (loading) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        return
-    }
-    if (items.isEmpty()) {
-        EmptyHint(text = "暂无贡献榜数据")
-        return
-    }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(items) { item ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // 名次徽章：前三名金/银/铜圆形底盘（白字），其余为弱化圆形底盘（次级文字色）
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when (item.rank) {
-                                1 -> RankGoldColor
-                                2 -> RankSilverColor
-                                3 -> RankBronzeColor
-                                else -> MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "${item.rank}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (item.rank in 1..3) {
-                            Color.White
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-                Spacer(modifier = Modifier.size(10.dp))
-                NetImage(
-                    url = item.avatar,
-                    modifier = Modifier.size(32.dp),
-                    isRound = true,
-                )
-                Text(
-                    text = item.userName,
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(start = 10.dp),
-                )
-                Text(text = item.scoreText, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

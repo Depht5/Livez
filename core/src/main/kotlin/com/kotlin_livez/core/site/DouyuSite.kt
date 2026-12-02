@@ -13,7 +13,6 @@ import com.kotlin_livez.core.model.DouyuPlayData
 import com.kotlin_livez.core.model.LiveAnchorItem
 import com.kotlin_livez.core.model.LiveCategory
 import com.kotlin_livez.core.model.LiveCategoryResult
-import com.kotlin_livez.core.model.LiveContributionRankItem
 import com.kotlin_livez.core.model.LivePlayQuality
 import com.kotlin_livez.core.model.LivePlayUrl
 import com.kotlin_livez.core.model.LiveRoomDetail
@@ -97,10 +96,6 @@ class DouyuSite : LiveSite() {
         /** 搜索请求的 UA。 */
         private const val kSearchUserAgent =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 Edg/114.0.1823.51"
-
-        /** 贡献榜请求的 UA。 */
-        private const val kContributionUserAgent =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
         /**
          * 进程内兜底设备号（32 位小写 hex，仅初始化一次）。
@@ -498,30 +493,6 @@ class DouyuSite : LiveSite() {
         List<LiveSuperChatMessage> {
         //尚不支持（对应 Dart 空返回）
         return emptyList()
-    }
-
-    override suspend fun contributionRank(roomId: String, detail: LiveRoomDetail?):
-        List<LiveContributionRankItem> {
-        val result = HttpClient.getJson(
-            "https://www.douyu.com/japi/interact/comm/fanshome/rank/top10",
-            query = mapOf("rid" to roomId),
-            header = mapOf(
-                "referer" to "https://www.douyu.com/$roomId",
-                "user-agent" to kContributionUserAgent,
-            ),
-        )
-        val items = (result?.jsonObject?.get("data")?.jsonObject?.get("intimacyRank")?.jsonArray
-            ?: JsonArray(emptyList())).mapNotNull { item ->
-            val obj = item.jsonObject
-            LiveContributionRankItem(
-                rank = obj["rank"].intv(),
-                userName = obj["nickname"].str(),
-                avatar = obj["avatar"].str(),
-                scoreText = obj["value"].str().ifEmpty { "0" },
-                scoreDetail = "亲密度",
-            )
-        }
-        return items
     }
 
     /** 取房间信息（对应 Dart _getRoomInfo：betard 可能返回纯文本，统一取 room 节点）。 */

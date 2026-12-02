@@ -74,7 +74,6 @@ class LocalStorageService(private val appContext: Context) {
         const val kDanmuKeywordShieldEnable = "DanmuKeywordShieldEnable"
         const val kDanmuUserShieldEnable = "DanmuUserShieldEnable"
         const val kDanmuFontWeight = "DanmuFontWeight"
-        const val kContributionRankEnable = "ContributionRankEnable"
         const val kIosOriginalQualityPowerSaving = "IosOriginalQualityPowerSaving"
         const val kChatTextSize = "ChatTextSize"
         const val kChatTextGap = "ChatTextGap"

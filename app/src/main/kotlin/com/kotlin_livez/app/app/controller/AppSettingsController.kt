@@ -134,9 +134,6 @@ class AppSettingsController(
 
     /* ---------- 直播/播放设置 ---------- */
 
-    private val _contributionRankEnable = MutableStateFlow(true)
-    val contributionRankEnable: StateFlow<Boolean> = _contributionRankEnable
-
     private val _chatTextSize = MutableStateFlow(14.0F)
     val chatTextSize: StateFlow<Float> = _chatTextSize
 
@@ -451,8 +448,6 @@ class AppSettingsController(
         _danmuBottomMargin.value =
             localStorage.getValue(LocalStorageService.kDanmuBottomMargin, 0.0F)
         _danmuFontWeight.value = localStorage.getValue(LocalStorageService.kDanmuFontWeight, 4)
-        _contributionRankEnable.value =
-            localStorage.getValue(LocalStorageService.kContributionRankEnable, true)
 
         _chatTextSize.value = localStorage.getValue(LocalStorageService.kChatTextSize, 14.0F)
         _chatTextGap.value = localStorage.getValue(LocalStorageService.kChatTextGap, 4.0F)
@@ -823,11 +818,6 @@ class AppSettingsController(
     fun setDanmuBottomMargin(e: Float) {
         _danmuBottomMargin.value = e
         localStorage.setValue(LocalStorageService.kDanmuBottomMargin, e)
-    }
-
-    fun setContributionRankEnable(e: Boolean) {
-        _contributionRankEnable.value = e
-        localStorage.setValue(LocalStorageService.kContributionRankEnable, e)
     }
 
     fun setQualityLevel(level: Int) {

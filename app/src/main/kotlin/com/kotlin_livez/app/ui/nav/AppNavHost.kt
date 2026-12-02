@@ -4,33 +4,42 @@ import android.net.Uri
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -42,10 +51,14 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -475,15 +488,8 @@ private fun MainTabContent(
 }
 
 /**
- * 左侧导航栏（平板横屏）—— 对齐 Dart `indexed_page.dart` 的横屏 NavigationRail：
- *
- * | 原项目 | 此处 |
- * |---|---|
- * | `labelType: NavigationRailLabelType.none`（纯图标无文字） | `label = null` + `alwaysShowLabel = false` |
- * | `groupAlignment: -1`（**顶部对齐**） | M3 `NavigationRail` 内部为居中排列，故在末尾追加 `Spacer(weight(1f))` 把各项顶到左上角 |
- * | `padding: edgeInsetsV8` | 每项 `padding(vertical = 4.dp)` |
- * | 图标/选中态 | 复用底栏的 `CustomIcons` 四项与显式配色（选中 onSecondaryContainer / 未选中 onSurfaceVariant） |
- * | 无障碍 | label 置空但保留 `contentDescription`（底栏既有约定） |
+ * 左侧导航栏（平板横屏）—— 与底栏保持一致的平滑滑动胶囊与无水波纹点击（保留震动反馈）：
+ * 80dp 宽、surfaceContainer 底色、紧凑左上对齐；单一胶囊背景随选中下标纵向平滑滑移。
  */
 @Composable
 private fun MainNavigationRail(currentIndex: Int, onSelect: (Int) -> Unit) {
@@ -494,52 +500,87 @@ private fun MainNavigationRail(currentIndex: Int, onSelect: (Int) -> Unit) {
         CustomIcons.Category,
         CustomIcons.Mine,
     )
+    val itemHeight = 56.dp
+    val pillWidth = 56.dp
+    val pillHeight = 32.dp
+    val density = LocalDensity.current
+    val itemHeightPx = with(density) { itemHeight.toPx() }
+    val pillHeightPx = with(density) { pillHeight.toPx() }
+    val animatedIndex by animateFloatAsState(
+        targetValue = currentIndex.toFloat(),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 400f,
+        ),
+        label = "mainNavigationRailPill",
+    )
 
-    NavigationRail(
-        modifier = Modifier.fillMaxHeight(),
-        // 容器色与底栏 NavigationBar 一致（surfaceContainer；纯黑模式下该槽位同样不覆盖）
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(80.dp),
     ) {
-        titles.forEachIndexed { index, title ->
-            val selected = currentIndex == index
-            NavigationRailItem(
-                selected = selected,
-                onClick = { onSelect(index) },
-                modifier = Modifier.padding(vertical = 4.dp),
-                icon = {
-                    Icon(
-                        imageVector = icons[index],
-                        contentDescription = title,
-                        tint = if (selected) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(
+                    WindowInsets.systemBars.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
+                )
+                .padding(top = 8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset {
+                        val y = (itemHeightPx * animatedIndex + (itemHeightPx - pillHeightPx) / 2f).roundToInt()
+                        IntOffset(0, y)
+                    }
+                    .size(width = pillWidth, height = pillHeight)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.secondaryContainer),
+            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                titles.forEachIndexed { index, title ->
+                    val selected = currentIndex == index
+                    val iconTint by animateColorAsState(
+                        targetValue = if (selected) {
                             MaterialTheme.colorScheme.onSecondaryContainer
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.size(24.dp),
+                        animationSpec = tween(durationMillis = 200),
+                        label = "mainNavigationRailTint_$index",
                     )
-                },
-                label = null,
-                alwaysShowLabel = false,
-            )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(itemHeight)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onSelect(index) },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = icons[index],
+                            contentDescription = title,
+                            tint = iconTint,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
         }
-        // 紧凑左上对齐：可伸缩占位吃掉剩余高度（M3 NavigationRail 内部按居中排列，
-        // 无此占位时四项会垂直居中而非贴顶）
-        Spacer(modifier = Modifier.weight(1f))
     }
 }
 
 /**
- * 底部导航栏 —— Material 3 默认观感（task 08-26-material3-ui-restyle）：
- * NavigationBarItem + 药丸选中指示器 + ripple 状态层，颜色跟随 colorScheme。
- * 图标化（task 08-28-bottom-tab-icons）：icon 槽由 13sp 文字占位改为 CustomIcons 图标
- * （Home / HeartOutline[关注与直播间关注按钮同源复用] / Category / Mine），**纯图标无文字**
- * （label 置空，用户决策）；选中 onSecondaryContainer / 未选中 onSurfaceVariant 显式着色
- * （不依赖 NavigationBarItem 的 LocalContentColor 内部实现）。
- * 高度：60 → 68 → 64dp（内容区；tab 下移 4dp 保留）。内容区比 68dp 少 4dp，
- * 因 NavigationBarItem 在内容区垂直居中 ⇒ 图标与**上沿**、与**底部 inset 上沿**的距离各减 2dp
- * （需求方调整：既要离手势条远一点，又不想底栏显得过高）。
- * 总高度 = **64dp 内容 + 系统底部 inset（手势条 / 三键导航）**：inset 仍由 NavigationBar
- * 默认 windowInsets 消费；若把内容高度当总高度，inset 会从内容区里扣掉、图标被压向手势条。
+ * 底部导航栏 —— 纯图标无文字（Home / HeartOutline / Category / Mine），内容区 64dp + 底部系统栏
+ * inset（整体下移 4dp 保持原有视觉高度）；移除点击视觉水波纹（`indication = null`，保留
+ * `onSelect` 中的线性马达触感反馈），单一胶囊背景（64dp × 32dp，`secondaryContainer`）在点击时
+ * 经临界阻尼弹簧平滑滑动至目标选项（lambda `offset` 驱动绘制期重定位，动画帧零重组）。
  */
 @Composable
 private fun MainBottomBar(currentIndex: Int, onSelect: (Int) -> Unit) {
@@ -551,28 +592,82 @@ private fun MainBottomBar(currentIndex: Int, onSelect: (Int) -> Unit) {
         CustomIcons.Mine,
     )
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val animatedIndex by animateFloatAsState(
+        targetValue = currentIndex.toFloat(),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 400f,
+        ),
+        label = "mainBottomBarPill",
+    )
 
-    NavigationBar(modifier = Modifier.height(64.dp + bottomInset)) {
-        titles.forEachIndexed { index, title ->
-            val selected = currentIndex == index
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onSelect(index) },
-                modifier = Modifier.offset(y = 4.dp),
-                icon = {
-                    Icon(
-                        imageVector = icons[index],
-                        contentDescription = title,
-                        tint = if (selected) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(24.dp),
-                    )
-                },
-                label = null,
-            )
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp + bottomInset),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = bottomInset),
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .offset(y = 4.dp),
+            ) {
+                val slotCount = titles.size
+                val density = LocalDensity.current
+                val pillWidth = 64.dp
+                val pillHeight = 32.dp
+                val slotWidthPx = with(density) { (maxWidth / slotCount).toPx() }
+                val pillWidthPx = with(density) { pillWidth.toPx() }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset {
+                            val x = (slotWidthPx * animatedIndex + (slotWidthPx - pillWidthPx) / 2f).roundToInt()
+                            IntOffset(x, 0)
+                        }
+                        .size(width = pillWidth, height = pillHeight)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                )
+                Row(modifier = Modifier.fillMaxSize()) {
+                    titles.forEachIndexed { index, title ->
+                        val selected = currentIndex == index
+                        val iconTint by animateColorAsState(
+                            targetValue = if (selected) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = tween(durationMillis = 200),
+                            label = "mainBottomBarTint_$index",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { onSelect(index) },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = icons[index],
+                                contentDescription = title,
+                                tint = iconTint,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

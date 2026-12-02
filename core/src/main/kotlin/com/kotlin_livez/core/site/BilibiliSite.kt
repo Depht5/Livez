@@ -14,7 +14,6 @@ import com.kotlin_livez.core.interfaces.LiveSite
 import com.kotlin_livez.core.model.LiveAnchorItem
 import com.kotlin_livez.core.model.LiveCategory
 import com.kotlin_livez.core.model.LiveCategoryResult
-import com.kotlin_livez.core.model.LiveContributionRankItem
 import com.kotlin_livez.core.model.LivePlayQuality
 import com.kotlin_livez.core.model.LivePlayUrl
 import com.kotlin_livez.core.model.LiveRoomDetail
@@ -472,56 +471,6 @@ class BiliBiliSite : LiveSite() {
                 userName = userInfo?.get("uname").str().orEmpty(),
             )
         }
-    }
-
-    override suspend fun contributionRank(roomId: String, detail: LiveRoomDetail?): List<LiveContributionRankItem> {
-        val roomInfo = getRoomInfo(roomId) ?: return emptyList()
-        val userRankItems = roomInfo["room_rank_info"]?.jsonObject
-            ?.get("user_rank_entry")?.jsonObject
-            ?.get("user_contribution_rank_entry")?.jsonObject
-            ?.get("item")?.jsonArray
-        if (!userRankItems.isNullOrEmpty()) {
-            return userRankItems.map { mapContributionRankItem(it) }
-        }
-
-        val roomInfoObj = roomInfo["room_info"]?.jsonObject
-        val uid = roomInfoObj?.get("uid").str().orEmpty()
-        val realRoomId = roomInfoObj?.get("room_id").str().ifEmpty { roomId }
-        if (uid.isEmpty()) return emptyList()
-
-        val result = HttpClient.getJson(
-            "https://api.live.bilibili.com/xlive/general-interface/v1/rank/queryContributionRank",
-            query = mapOf("ruid" to uid, "room_id" to realRoomId, "page" to 1, "page_size" to 50),
-            header = getHeader(),
-        )
-        val items = result?.jsonObject?.get("data")?.jsonObject?.get("item")?.jsonArray ?: JsonArray(emptyList())
-        return items.map { mapContributionRankItem(it) }
-    }
-
-    private fun mapContributionRankItem(item: JsonElement): LiveContributionRankItem {
-        val obj = item.jsonObject
-        val medalInfo = obj["medal_info"] ?: obj["uinfo"]?.jsonObject?.get("medal")
-        val wealthLevelRaw = obj["wealth_level"] ?: obj["uinfo"]?.jsonObject?.get("wealth")?.jsonObject?.get("level")
-        val wealthLevel = wealthLevelRaw.str()?.toIntOrNull()
-        val guardLevel = obj["guard_level"].intv() ?: 0
-        val base = obj["uinfo"]?.jsonObject?.get("base")?.jsonObject
-
-        return LiveContributionRankItem(
-            rank = obj["rank"].intv() ?: 0,
-            userName = obj["name"].str().ifEmpty { base?.get("name").str().orEmpty() },
-            avatar = obj["face"].str().ifEmpty { base?.get("face").str().orEmpty() },
-            scoreText = obj["score"].str().ifEmpty { "0" },
-            userLevel = wealthLevel,
-            userLevelText = if (wealthLevel == null || wealthLevel <= 0) null else "财富 $wealthLevel",
-            fansLevel = medalInfo?.jsonObject?.let {
-                (it["level"] ?: it["medal_level"]).str()?.toIntOrNull()
-            },
-            fansName = medalInfo?.jsonObject?.let {
-                it["name"].str().ifEmpty { it["medal_name"].str().orEmpty() }
-            },
-            scoreDetail = if (guardLevel > 0) "舰队 $guardLevel" else null,
-            fansIcon = medalInfo?.jsonObject?.get("icon").str(),
-        )
     }
 
     /** 获取 buvid3 和 buvid4。 */

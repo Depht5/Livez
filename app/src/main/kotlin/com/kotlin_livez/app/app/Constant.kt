@@ -46,16 +46,11 @@ val ALL_HOME_PAGES: Map<String, HomePageItem> = linkedMapOf(
     "user" to HomePageItem("user", "我的", 3),
 )
 
-/** 直播页全部 tab（对应 Dart Constant.allLiveRoomTabs，顺序冻结）。 */
+/** 直播页全部 tab（对应 Dart Constant.allLiveRoomTabs；贡献榜/亲密榜已移除）。 */
 val ALL_LIVE_ROOM_TABS: Map<String, LiveRoomTabItem> = linkedMapOf(
     "chat" to LiveRoomTabItem("message", "聊天"),
     "super_chat" to LiveRoomTabItem("spark", "SC/头条"),
     "follow" to LiveRoomTabItem("heart", "关注"),
-    "contribution_rank" to LiveRoomTabItem(
-        "chart",
-        "贡献榜/亲密榜",
-        "虎牙暂无贡献榜，直播间内会自动跳过",
-    ),
     "event_flow" to LiveRoomTabItem(
         "pulse",
         "动态",
@@ -64,7 +59,7 @@ val ALL_LIVE_ROOM_TABS: Map<String, LiveRoomTabItem> = linkedMapOf(
     "settings" to LiveRoomTabItem("settings", "设置"),
 )
 
-/** 直播页全部快捷访问项（对应 Dart Constant.allLiveRoomQuickAccess，顺序冻结）。 */
+/** 直播页全部快捷访问项（对应 Dart Constant.allLiveRoomQuickAccess；贡献榜/亲密榜已移除）。 */
 val ALL_LIVE_ROOM_QUICK_ACCESS: Map<String, LiveRoomQuickAccessItem> = linkedMapOf(
     "follow" to LiveRoomQuickAccessItem("list", "关注列表", "快速切到已关注的直播间"),
     "history" to LiveRoomQuickAccessItem("history", "观看历史", "打开已经看过的直播间记录"),
@@ -72,10 +67,5 @@ val ALL_LIVE_ROOM_QUICK_ACCESS: Map<String, LiveRoomQuickAccessItem> = linkedMap
         "apps",
         "同类推荐",
         "按当前分区查找相似直播间",
-    ),
-    "contribution_rank" to LiveRoomQuickAccessItem(
-        "chart",
-        "贡献榜/亲密榜",
-        "虎牙暂无贡献榜，直播间内会自动跳过",
     ),
 )

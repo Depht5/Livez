@@ -4,7 +4,6 @@ import com.kotlin_livez.core.danmaku.LiveDanmaku
 import com.kotlin_livez.core.model.LiveAnchorItem
 import com.kotlin_livez.core.model.LiveCategory
 import com.kotlin_livez.core.model.LiveCategoryResult
-import com.kotlin_livez.core.model.LiveContributionRankItem
 import com.kotlin_livez.core.model.LivePlayQuality
 import com.kotlin_livez.core.model.LivePlayUrl
 import com.kotlin_livez.core.model.LiveRoomDetail
@@ -74,8 +73,4 @@ open class LiveSite {
     /** 读取指定房间的SC */
     open suspend fun superChatMessage(roomId: String, detail: LiveRoomDetail? = null):
         List<LiveSuperChatMessage> = emptyList()
-
-    /** 读取指定房间的贡献榜 */
-    open suspend fun contributionRank(roomId: String, detail: LiveRoomDetail? = null):
-        List<LiveContributionRankItem> = emptyList()
 }

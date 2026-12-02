@@ -19,7 +19,6 @@ class IndexedSettingsController(
     val liveRoomTabSort = MutableStateFlow(appSettings.liveRoomTabSort.value)
     val liveRoomQuickAccessSort = MutableStateFlow(appSettings.liveRoomQuickAccessSort.value)
     val liveRoomQuickAccessEnabled = MutableStateFlow(appSettings.liveRoomQuickAccessEnabled.value)
-    val contributionRankEnable = MutableStateFlow(appSettings.contributionRankEnable.value)
     val liveEventFlowEnable = MutableStateFlow(appSettings.liveEventFlowEnable.value)
 
     private fun reorder(list: MutableStateFlow<List<String>>, oldIndex: Int, newIndex: Int) {
@@ -55,11 +54,6 @@ class IndexedSettingsController(
     fun setLiveRoomQuickAccessEnabled(key: String, enabled: Boolean) {
         appSettings.setLiveRoomQuickAccessEnabled(key, enabled)
         liveRoomQuickAccessEnabled.value = appSettings.liveRoomQuickAccessEnabled.value
-    }
-
-    fun setContributionRankEnable(enabled: Boolean) {
-        appSettings.setContributionRankEnable(enabled)
-        contributionRankEnable.value = enabled
     }
 
     fun setLiveEventFlowEnable(enabled: Boolean) {

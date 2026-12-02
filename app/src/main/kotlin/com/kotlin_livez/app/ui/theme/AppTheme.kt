@@ -35,7 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 /** 直播强调红：直播中状态徽标、SC 用户名等（原 LiveRed #FF3F4B 的语义保留）。 */
 val LiveIndicatorRed = Color(0xFFFF3F4B)
 
-/** 人气/价格橙（对应现版 #FF9800）：人气值、SC 价格、贡献榜名次等。 */
+/** 人气/价格橙（对应现版 #FF9800）：人气值、SC 价格等。 */
 val LiveOrange = Color(0xFFFF9800)
 
 /**
