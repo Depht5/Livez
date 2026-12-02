@@ -36,10 +36,10 @@ android {
         // targetSdk 35（Android 15）：强制 edge-to-edge（本 app 已全局 e2e，无行为回归预期）；
         // 系统栏 setter（statusBarColor/navigationBarColor）在 35 弃用，已迁移 enableEdgeToEdge()。
         targetSdk = 35
-        // 功能版本 0.2.9：底栏新增文字标签、滑动胶囊切换动画与「悬浮底栏」外观开关，
-        // 统一弹幕屏蔽页清空与局域网同步页刷新按钮样式，移除全平台贡献榜/亲密榜。
-        versionCode = 38
-        versionName = "0.2.9"
+        // 预览版本 0.3.0-pre1：引入 Miuix（HyperOS 风格）并支持与 Material 3 随时热切换，
+        // 新增「底栏毛玻璃」开关，完成全量业务页面与组件双套适配并统一线性马达触感反馈。
+        versionCode = 39
+        versionName = "0.3.0-pre1"
     }
 
     compileOptions {
