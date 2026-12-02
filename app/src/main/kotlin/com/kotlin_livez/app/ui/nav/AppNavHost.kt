@@ -43,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
@@ -58,6 +59,7 @@ import com.kotlin_livez.app.modules.follow_user.FollowUserController
 import com.kotlin_livez.app.modules.home.HomeController
 import com.kotlin_livez.app.services.SyncService
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.performNavTabHaptic
 import com.kotlin_livez.app.ui.useWideLayout
 import com.kotlin_livez.app.ui.screens.AccountScreen
 import com.kotlin_livez.app.ui.screens.AboutScreen
@@ -381,7 +383,9 @@ private fun MainShell(shell: ShellState) {
     // FollowUserController 收 index==1（回顶/刷新）、CategoryScreen 收 index==2。
     // 本 fork 底栏为 首页(槽0)/关注(槽1)/分类(槽2)/我的(槽3)——对调后槽位与 Dart 页面标识
     // 恰好一致，直接透传。
+    val view = LocalView.current
     val onSelectTab: (Int) -> Unit = { index ->
+        view.performNavTabHaptic()
         if (index == currentIndex) {
             EventBus.emit(EventBus.kBottomNavigationBarClicked, index)
         } else {

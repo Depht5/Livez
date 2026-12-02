@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -55,6 +56,7 @@ import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SettingSectionTitle
 import com.kotlin_livez.app.ui.components.SettingSwitchRow
+import com.kotlin_livez.app.ui.components.performSettingClickHaptic
 import com.kotlin_livez.app.ui.theme.CustomIcons
 
 /**
@@ -71,6 +73,7 @@ fun DanmuShieldScreen(
     modifier: Modifier = Modifier,
 ) {
     val settings = ServiceContainer.appSettings
+    val view = LocalView.current
     val danmuShieldEnable by settings.danmuShieldEnable.collectAsStateWithLifecycle()
     val danmuKeywordShieldEnable by settings.danmuKeywordShieldEnable.collectAsStateWithLifecycle()
     val danmuUserShieldEnable by settings.danmuUserShieldEnable.collectAsStateWithLifecycle()
@@ -208,7 +211,10 @@ fun DanmuShieldScreen(
                             modifier = Modifier.weight(1f),
                         )
                         FilledTonalButton(
-                            onClick = { addKeyword() },
+                            onClick = {
+                                view.performSettingClickHaptic()
+                                addKeyword()
+                            },
                             modifier = Modifier.padding(start = 8.dp),
                         ) {
                             Text(text = "添加", fontSize = 14.sp)
@@ -239,7 +245,10 @@ fun DanmuShieldScreen(
                             for (word in shieldList) {
                                 InputChip(
                                     selected = true,
-                                    onClick = { settings.removeShieldList(word) },
+                                    onClick = {
+                                        view.performSettingClickHaptic()
+                                        settings.removeShieldList(word)
+                                    },
                                     label = { Text(text = word, fontSize = 13.sp) },
                                     trailingIcon = {
                                         Icon(
@@ -272,7 +281,10 @@ fun DanmuShieldScreen(
                         for (siteId in userShieldSiteIds) {
                             FilterChip(
                                 selected = selectedSiteId == siteId,
-                                onClick = { selectedSiteId = siteId },
+                                onClick = {
+                                    view.performSettingClickHaptic()
+                                    selectedSiteId = siteId
+                                },
                                 label = {
                                     Text(
                                         text = settings.resolveShieldSiteLabel(siteId),
@@ -300,7 +312,10 @@ fun DanmuShieldScreen(
                             modifier = Modifier.weight(1f),
                         )
                         FilledTonalButton(
-                            onClick = { addUser() },
+                            onClick = {
+                                view.performSettingClickHaptic()
+                                addUser()
+                            },
                             modifier = Modifier.padding(start = 8.dp),
                         ) {
                             Text(text = "添加", fontSize = 14.sp)
@@ -345,6 +360,7 @@ fun DanmuShieldScreen(
                                 InputChip(
                                     selected = true,
                                     onClick = {
+                                        view.performSettingClickHaptic()
                                         settings.removeUserShieldList(user, siteId = selectedSiteId)
                                     },
                                     label = { Text(text = user, fontSize = 13.sp) },
@@ -412,6 +428,7 @@ private fun SectionHeaderWithAction(
     actionLabel: String?,
     onAction: () -> Unit,
 ) {
+    val view = LocalView.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -430,7 +447,10 @@ private fun SectionHeaderWithAction(
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
-                    .clickable(onClick = onAction)
+                    .clickable {
+                        view.performSettingClickHaptic()
+                        onAction()
+                    }
                     .padding(horizontal = 8.dp, vertical = 2.dp),
             )
         }

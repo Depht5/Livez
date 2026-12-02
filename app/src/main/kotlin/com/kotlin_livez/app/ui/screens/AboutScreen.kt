@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,6 +46,7 @@ import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SettingSectionTitle
 import com.kotlin_livez.app.ui.components.SettingSwitchRow
+import com.kotlin_livez.app.ui.components.performSettingClickHaptic
 import com.kotlin_livez.app.ui.theme.CustomIcons
 import com.kotlin_livez.core.update.VersionName
 
@@ -160,8 +162,10 @@ fun AboutScreen(onBack: () -> Unit = { Router.back() }) {
                                 }
                             }
                         } else {
+                            val view = LocalView.current
                             TextButton(
                                 onClick = {
+                                    view.performSettingClickHaptic()
                                     awaitingManualResult = true
                                     updateService.checkManually()
                                 },
@@ -265,10 +269,14 @@ private fun ChannelOption(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val view = LocalView.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable {
+                view.performSettingClickHaptic()
+                onClick()
+            }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

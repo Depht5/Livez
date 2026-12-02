@@ -23,6 +23,10 @@
     <!-- 局域网同步 UDP 发现（task 10-25-lan-sync-polish）：接收 Wi-Fi 广播帧必须持
          MulticastLock，普通权限、无需运行时申请 -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- 线性马达触感反馈（task 12-02-live-room-settings-layout-haptics）：调用硬件原语
+         VibrationEffect.Composition（PRIMITIVE_CLICK/PRIMITIVE_TICK）与 USAGE_TOUCH，
+         普通权限、无需运行时申请 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:name=".LiveApp"

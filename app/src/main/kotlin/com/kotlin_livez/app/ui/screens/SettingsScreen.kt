@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +47,7 @@ import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SettingSectionTitle
 import com.kotlin_livez.app.ui.components.SettingSwitchRow
+import com.kotlin_livez.app.ui.components.performSettingClickHaptic
 import com.kotlin_livez.app.ui.theme.CustomIcons
 
 /**
@@ -339,6 +341,7 @@ private fun SingleChoiceDialog(
     /** 可选的选项描述（与 [labels] 同下标；非空时渲染为标题下方的说明文案）。 */
     descriptions: List<String>? = null,
 ) {
+    val view = LocalView.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = title) },
@@ -366,7 +369,10 @@ private fun SingleChoiceDialog(
                                     Color.Transparent
                                 },
                             )
-                            .clickable { onSelect(value) }
+                            .clickable {
+                                view.performSettingClickHaptic()
+                                onSelect(value)
+                            }
                             .padding(horizontal = 8.dp, vertical = 10.dp),
                     ) {
                         // onClick = null：点击统一由行处理（圆圈不再单独拦截手势）

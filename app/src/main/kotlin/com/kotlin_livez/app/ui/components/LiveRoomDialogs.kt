@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -40,6 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -148,6 +151,7 @@ fun QualityDialog(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val view = LocalView.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = "清晰度", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface) },
@@ -158,11 +162,14 @@ fun QualityDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelect(index) }
+                            .clickable {
+                                view.performSettingClickHaptic()
+                                onSelect(index)
+                            }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = index == checkedIndex, onClick = { onSelect(index) })
+                        RadioButton(selected = index == checkedIndex, onClick = null)
                         Text(text = name, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
@@ -184,6 +191,7 @@ fun LineDialog(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val view = LocalView.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = "播放线路", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface) },
@@ -198,11 +206,14 @@ fun LineDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelect(index) }
+                            .clickable {
+                                view.performSettingClickHaptic()
+                                onSelect(index)
+                            }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = index == checkedIndex, onClick = { onSelect(index) })
+                        RadioButton(selected = index == checkedIndex, onClick = null)
                         Text(text = "线路${index + 1}", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
@@ -251,7 +262,10 @@ fun DanmuSettingsSheet(
  * 也要复用同一组行，避免第三份实现漂移。
  */
 @Composable
-internal fun DanmuSettingsRows(viewportHeight: Float) {
+internal fun DanmuSettingsRows(
+    viewportHeight: Float,
+    inCard: Boolean = false,
+) {
     val settings = ServiceContainer.appSettings
     val danmuEnable by settings.danmuEnable.collectAsStateWithLifecycle()
     val danmuRenderEmoji by settings.danmuRenderEmoji.collectAsStateWithLifecycle()
@@ -304,12 +318,30 @@ internal fun DanmuSettingsRows(viewportHeight: Float) {
     }
 
     // 默认开启
-    SheetSwitchRow(label = "默认开启", checked = danmuEnable) {
-        settings.setDanmuEnable(it)
+    if (inCard) {
+        SettingSwitchRow(
+            title = "默认开启",
+            subtitle = "",
+            checked = danmuEnable,
+            onChange = { settings.setDanmuEnable(it) },
+        )
+    } else {
+        SheetSwitchRow(label = "默认开启", checked = danmuEnable) {
+            settings.setDanmuEnable(it)
+        }
     }
     // 显示弹幕表情
-    SheetSwitchRow(label = "显示弹幕表情", checked = danmuRenderEmoji) {
-        settings.setDanmuRenderEmoji(it)
+    if (inCard) {
+        SettingSwitchRow(
+            title = "显示弹幕表情",
+            subtitle = "",
+            checked = danmuRenderEmoji,
+            onChange = { settings.setDanmuRenderEmoji(it) },
+        )
+    } else {
+        SheetSwitchRow(label = "显示弹幕表情", checked = danmuRenderEmoji) {
+            settings.setDanmuRenderEmoji(it)
+        }
     }
     // 显示区域（4 档滑条：全屏/3/4屏/半屏/1/4屏，task player-ui-polish；
     // 对齐原项目「显示区域」滑条语义，仅 4 个刻度；改档后保持「行数自动收紧」联动）
@@ -323,6 +355,7 @@ internal fun DanmuSettingsRows(viewportHeight: Float) {
         max = 4,
         steps = 2, // 共 4 档（全屏/3/4屏/半屏/1/4屏）
         valueLabel = { idx -> DANMU_AREA_OPTIONS[(idx - 1).coerceIn(0, 3)].second },
+        inCard = inCard,
         onChange = { idx ->
             applyDanmuArea(DANMU_AREA_OPTIONS[(idx - 1).coerceIn(0, 3)].first)
         },
@@ -336,6 +369,7 @@ internal fun DanmuSettingsRows(viewportHeight: Float) {
         min = 0,
         max = maxVisibleLines,
         valueLabel = { v -> "$v/$maxVisibleLines" },
+        inCard = inCard,
         onChange = { settings.setDanmuLineCount(it) },
     )
     // 不透明度（%）
@@ -346,6 +380,7 @@ internal fun DanmuSettingsRows(viewportHeight: Float) {
         max = 100,
         unit = "%",
         showTickDots = false,
+        inCard = inCard,
         onChange = { settings.setDanmuOpacity(it / 100f) },
     )
     // 字体大小：改字号后若当前行数超新上限则自动收紧（对齐原项目）
@@ -355,6 +390,7 @@ internal fun DanmuSettingsRows(viewportHeight: Float) {
         min = 8,
         max = 72,
         showTickDots = false,
+        inCard = inCard,
         onChange = { v ->
             val nextSize = v.toFloat()
             val nextMax = settings.estimateDanmuMaxVisibleLineCount(
@@ -374,6 +410,7 @@ internal fun DanmuSettingsRows(viewportHeight: Float) {
         min = 1,
         max = 9,
         valueLabel = { v -> FONT_WEIGHT_LABELS.getOrElse(v - 1) { "$v" } },
+        inCard = inCard,
         onChange = { settings.setDanmuFontWeight(it) },
     )
     // 滚动速度（秒数，越小越快；对齐 Dart danmuSpeed 语义）
@@ -383,6 +420,7 @@ internal fun DanmuSettingsRows(viewportHeight: Float) {
         min = 4,
         max = 20,
         unit = "秒",
+        inCard = inCard,
         onChange = { settings.setDanmuSpeed(it.toFloat()) },
     )
 }
@@ -504,45 +542,80 @@ fun DanmuSettingsSidePanel(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LiveSettingsRows(controller: LiveRoomController) {
+internal fun LiveSettingsRows(
+    controller: LiveRoomController,
+    inCard: Boolean = false,
+) {
     val settings = ServiceContainer.appSettings
+    val view = LocalView.current
     val autoExitEnable by controller.autoExitEnable.collectAsStateWithLifecycle()
     val minutes by settings.roomAutoExitDuration.collectAsStateWithLifecycle()
+    val currentMinutes = minutes.coerceIn(5, 180)
 
     // 自动退出开关
-    SheetSwitchRow(label = "自动退出直播间", checked = autoExitEnable) {
-        controller.setAutoExitEnabled(it)
+    if (inCard) {
+        SettingSwitchRow(
+            title = "自动退出直播间",
+            subtitle = "",
+            checked = autoExitEnable,
+            onChange = { controller.setAutoExitEnabled(it) },
+        )
+    } else {
+        SheetSwitchRow(label = "自动退出直播间", checked = autoExitEnable) {
+            controller.setAutoExitEnabled(it)
+        }
     }
     // 退出分钟数（5–180；同时写全局两项 + 房间级时长，对齐旧实现三连调用）
-    Text(
-        text = "退出时长：${minutes.coerceIn(5, 180)} 分钟",
-        fontSize = 13.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 12.dp),
-    )
-    // 连续量滑条（task 08-31-live-room-menu-brightness-fix：去掉 steps 刻度小点；
-    // 对齐项目连续量滑条惯例：steps=0 + 自定义 track 去端点圆点/刻度/thumb 缺口，
-    // 整数取值由 roundToInt 保证——见 ui-compose.md gotcha #16）
-    Slider(
-        value = minutes.coerceIn(5, 180).toFloat(),
-        onValueChange = { v ->
-            val m = v.roundToInt()
-            settings.setRoomAutoExitDuration(m)
-            settings.setAutoExitDuration(m)
-            controller.setAutoExitMinutes(m)
+    Column(
+        modifier = if (inCard) {
+            Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 4.dp)
+        } else {
+            Modifier.fillMaxWidth().padding(top = 12.dp)
         },
-        valueRange = 5f..180f,
-        steps = 0,
-        modifier = Modifier.fillMaxWidth(),
-        track = { state ->
-            SliderDefaults.Track(
-                sliderState = state,
-                drawStopIndicator = null,
-                drawTick = { _, _ -> },
-                thumbTrackGapSize = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "退出时长",
+                fontSize = if (inCard) 15.sp else 14.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
             )
-        },
-    )
+            Text(
+                text = "$currentMinutes 分钟",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // 连续量滑条（task 08-31-live-room-menu-brightness-fix：去掉 steps 刻度小点；
+        // 对齐项目连续量滑条惯例：steps=0 + 自定义 track 去端点圆点/刻度/thumb 缺口，
+        // 整数取值由 roundToInt 保证——见 ui-compose.md gotcha #16）
+        Slider(
+            value = currentMinutes.toFloat(),
+            onValueChange = { v ->
+                val m = v.roundToInt().coerceIn(5, 180)
+                if (m != currentMinutes) {
+                    view.performSettingSliderHaptic()
+                }
+                settings.setRoomAutoExitDuration(m)
+                settings.setAutoExitDuration(m)
+                controller.setAutoExitMinutes(m)
+            },
+            valueRange = 5f..180f,
+            steps = 0,
+            modifier = Modifier.fillMaxWidth(),
+            track = { state ->
+                SliderDefaults.Track(
+                    sliderState = state,
+                    drawStopIndicator = null,
+                    drawTick = { _, _ -> },
+                    thumbTrackGapSize = 0.dp,
+                )
+            },
+        )
+    }
 }
 
 /** 直播设置（竖屏底部弹窗）：壳层 + 标题 + 共用行内容。全屏时由 LiveRoomScreen 挂 [LiveSettingsSidePanel]。 */
@@ -587,15 +660,26 @@ private fun SheetTitle(text: String) {
     )
 }
 
-/** 开关行：label 左 + Switch 右（对齐旧 switchRow）。注意 onChange 具名传参防 trailing 绑定错位。 */
+/** 开关行：label 左 + Switch 右（对齐旧 switchRow；整行可切换并带震动反馈）。 */
 @Composable
 private fun SheetSwitchRow(
     label: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
+    val view = LocalView.current
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = { next ->
+                    view.performSettingToggleHaptic(next)
+                    onChange(next)
+                },
+            )
+            .padding(top = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -606,7 +690,7 @@ private fun SheetSwitchRow(
         )
         Switch(
             checked = checked,
-            onCheckedChange = onChange,
+            onCheckedChange = null,
             // 选中态用主色红系，与全局配色一致（对齐 SettingRows 的处理）
             colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
         )
@@ -614,43 +698,9 @@ private fun SheetSwitchRow(
 }
 
 /**
- * 可点击行：文字行（对齐旧 clickRow）；可选右侧值（如「全屏」「3/4屏」）。
- * 可见性为 `internal`：直播间内联「设置」Tab 的清晰度/线路/关键词屏蔽入口复用同款行
- *（task 10-17-ui-material3-details-and-redesign）。
- */
-@Composable
-internal fun SheetClickRow(
-    label: String,
-    onClick: () -> Unit,
-    value: String? = null,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(top = 14.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        if (value != null) {
-            Text(
-                text = value,
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-/**
  * 整数滑杆行：label + 右侧数值文本（valueLabel 优先，否则 "$value$unit"）+ 下方 Slider。
- * 对齐旧 row() 帮助函数：整数步进（steps 锁定刻度）、即时回调持久化。
- * （自定义 track 走 experimental API，需 OptIn。）
+ * 对齐旧 row() 帮助函数：整数步进（steps 锁定刻度）、即时回调持久化，档位变化时触发轻震动反馈。
+ * [inCard] 为 true 时采用设置页卡片内 16dp 水平边距与 15sp 标题规格。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -663,45 +713,61 @@ private fun SheetSliderRow(
     valueLabel: ((Int) -> String)? = null,
     steps: Int? = null,
     showTickDots: Boolean = true,
+    inCard: Boolean = false,
     onChange: (Int) -> Unit,
 ) {
+    val view = LocalView.current
     val display = valueLabel?.invoke(value) ?: "$value$unit"
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Text(text = display, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    Slider(
-        value = value.toFloat().coerceIn(min.toFloat(), max.toFloat()),
-        onValueChange = { v -> onChange(v.roundToInt().coerceIn(min, max)) },
-        valueRange = min.toFloat()..max.toFloat(),
-        // 整数步进：显式 steps 优先（如显示区域 4 档传 2 → 1..4 四刻度）；
-        // 未传时默认「区间长度 - 1」全整数刻度（其余行沿用原行为）。
-        // showTickDots=false（连续量滑条，task 08-29-nav-anim-danmu-panel）：刻度点整段
-        // 去掉——密集整数档（如不透明度 89 档）的轨道会呈点阵观感。steps=0 后轨道本无
-        // 刻度，再经自定义 track 去端点圆点（drawStopIndicator=null）与 thumb 缺口
-        //（thumbTrackGapSize=0），轨道呈连续光条；整数取值仍由 roundToInt 保证
-        //（拖动连续、松手吸附整数位）。
-        steps = if (showTickDots) (steps ?: (max - min - 1)).coerceAtLeast(0) else 0,
-        modifier = Modifier.fillMaxWidth(),
-        track = { state ->
-            if (showTickDots) {
-                SliderDefaults.Track(sliderState = state)
-            } else {
-                SliderDefaults.Track(
-                    sliderState = state,
-                    drawStopIndicator = null,
-                    drawTick = { _, _ -> },
-                    thumbTrackGapSize = 0.dp,
-                )
-            }
+    Column(
+        modifier = if (inCard) {
+            Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 2.dp)
+        } else {
+            Modifier.fillMaxWidth().padding(top = 10.dp)
         },
-    )
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                fontSize = if (inCard) 15.sp else 14.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(text = display, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Slider(
+            value = value.toFloat().coerceIn(min.toFloat(), max.toFloat()),
+            onValueChange = { v ->
+                val next = v.roundToInt().coerceIn(min, max)
+                if (next != value) {
+                    view.performSettingSliderHaptic()
+                }
+                onChange(next)
+            },
+            valueRange = min.toFloat()..max.toFloat(),
+            // 整数步进：显式 steps 优先（如显示区域 4 档传 2 → 1..4 四刻度）；
+            // 未传时默认「区间长度 - 1」全整数刻度（其余行沿用原行为）。
+            // showTickDots=false（连续量滑条，task 08-29-nav-anim-danmu-panel）：刻度点整段
+            // 去掉——密集整数档（如不透明度 89 档）的轨道会呈点阵观感。steps=0 后轨道本无
+            // 刻度，再经自定义 track 去端点圆点（drawStopIndicator=null）与 thumb 缺口
+            //（thumbTrackGapSize=0），轨道呈连续光条；整数取值仍由 roundToInt 保证
+            //（拖动连续、松手吸附整数位）。
+            steps = if (showTickDots) (steps ?: (max - min - 1)).coerceAtLeast(0) else 0,
+            modifier = Modifier.fillMaxWidth(),
+            track = { state ->
+                if (showTickDots) {
+                    SliderDefaults.Track(sliderState = state)
+                } else {
+                    SliderDefaults.Track(
+                        sliderState = state,
+                        drawStopIndicator = null,
+                        drawTick = { _, _ -> },
+                        thumbTrackGapSize = 0.dp,
+                    )
+                }
+            },
+        )
+    }
 }

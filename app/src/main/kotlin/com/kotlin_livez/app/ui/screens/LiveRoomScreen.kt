@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -136,7 +137,9 @@ import com.kotlin_livez.app.ui.components.ROOM_MENU_ITEMS_PORTRAIT
 import com.kotlin_livez.app.ui.components.RoomMenuAction
 import com.kotlin_livez.app.ui.components.RoomMenuDialog
 import com.kotlin_livez.app.ui.components.RoomSheet
-import com.kotlin_livez.app.ui.components.SheetClickRow
+import com.kotlin_livez.app.ui.components.SettingClickRow
+import com.kotlin_livez.app.ui.components.SettingGroupCard
+import com.kotlin_livez.app.ui.components.SettingSectionTitle
 import com.kotlin_livez.app.ui.nav.liveRoomContainerSharedElement
 import com.kotlin_livez.app.ui.nav.liveRoomCoverSharedElement
 import com.kotlin_livez.app.ui.nav.activateSharedRoom
@@ -2268,15 +2271,10 @@ private fun FollowTabContent(
 /* ---------- 设置 Tab：内联设置面板 ---------- */
 
 /**
- * 设置 Tab —— task 10-17-ui-material3-details-and-redesign：由原「引导文案占位」
- * （SettingsTabPlaceholder，已删除）升级为**可滚动的内联设置面板**，
- * 复用弹层同款行组件（不新增第二份实现，避免与弹层漂移）：
- * 直播设置（[LiveSettingsRows]：自动退出开关 + 时长滑条）→ 清晰度/线路快捷入口
- *（[SheetClickRow]，右侧显示当前值）→ 弹幕设置（[DanmuSettingsRows]：弹幕显示 8 项）
- * → 弹幕屏蔽管理入口（跳转独立页 `DanmuShieldScreen`）。
- *
- * 各入口只改 `activeSheet`/发动作，不做控制器逻辑（沿用「弹层只发动作与持久化」惯例）；
- * 清晰度/线路的空列表拦截在调用处（与 ⋮ 菜单、控制层入口一致）。
+ * 设置 Tab —— 与全局设置页 [SettingsScreen] 保持统一视觉规范（task 12-02-live-room-settings-layout-haptics）：
+ * 按「直播设置」「弹幕设置」「弹幕屏蔽」三个分类小标题（[SettingSectionTitle]）+ 圆角卡片
+ * （[SettingGroupCard]）分组排布，组内行复用 [SettingClickRow] 与弹层共享的
+ * [LiveSettingsRows]/[DanmuSettingsRows]（`inCard = true`），全部选项/开关/滑条自带触感震动反馈。
  */
 @Composable
 private fun SettingsTabContent(
@@ -2288,39 +2286,52 @@ private fun SettingsTabContent(
     onOpenLine: () -> Unit,
     onOpenDanmuShield: () -> Unit,
 ) {
+    val settings = ServiceContainer.appSettings
+    val shieldList by settings.shieldList.collectAsStateWithLifecycle()
+    val userShieldList by settings.userShieldList.collectAsStateWithLifecycle()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 4.dp),
+            .navigationBarsPadding()
+            .padding(bottom = 16.dp),
     ) {
-        // 直播设置：自动退出开关 + 退出时长滑条（与弹层共用同一组行）
-        LiveSettingsRows(controller)
-        // 清晰度 / 播放线路快捷入口（右侧显示当前档位，空值回退为「点击切换」）
-        SheetClickRow(
-            label = "清晰度",
-            onClick = onOpenQuality,
-            value = qualityText.ifEmpty { "点击切换" },
-        )
-        SheetClickRow(
-            label = "播放线路",
-            onClick = onOpenLine,
-            value = lineText.ifEmpty { "点击切换" },
-        )
-        HorizontalDivider(
-            thickness = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-            modifier = Modifier.padding(top = 10.dp),
-        )
-        // 弹幕设置：弹幕显示 8 项（默认开启/显示表情/显示区域/显示几行/不透明度/字号/粗细/速度）
-        DanmuSettingsRows(viewportHeight)
-        HorizontalDivider(
-            thickness = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-            modifier = Modifier.padding(top = 10.dp),
-        )
-        // 弹幕屏蔽管理入口（跳转至独立弹幕屏蔽管理页）
-        SheetClickRow(label = "弹幕屏蔽管理", onClick = onOpenDanmuShield)
+        // ===== 直播设置 =====
+        SettingSectionTitle("直播设置")
+        SettingGroupCard {
+            // 清晰度 / 播放线路快捷入口（副标题显示当前档位，空值回退为「点击切换」）
+            SettingClickRow(
+                title = "清晰度",
+                subtitle = qualityText.ifEmpty { "点击切换" },
+                onClick = onOpenQuality,
+            )
+            SettingClickRow(
+                title = "播放线路",
+                subtitle = lineText.ifEmpty { "点击切换" },
+                onClick = onOpenLine,
+            )
+            // 自动退出开关 + 退出时长滑条（与弹层共用同一组行）
+            LiveSettingsRows(controller = controller, inCard = true)
+        }
+
+        // ===== 弹幕设置 =====
+        SettingSectionTitle("弹幕设置")
+        SettingGroupCard {
+            // 弹幕显示 8 项（默认开启/显示表情/显示区域/显示几行/不透明度/字号/粗细/速度）
+            DanmuSettingsRows(viewportHeight = viewportHeight, inCard = true)
+        }
+
+        // ===== 弹幕屏蔽 =====
+        SettingSectionTitle("弹幕屏蔽")
+        SettingGroupCard {
+            // 弹幕屏蔽管理入口（副标题统计当前关键词与用户数，与设置页口径一致）
+            SettingClickRow(
+                title = "弹幕屏蔽管理",
+                subtitle = "关键词 ${shieldList.size} 个，用户 ${userShieldList.size} 个",
+                onClick = onOpenDanmuShield,
+            )
+        }
     }
 }
 

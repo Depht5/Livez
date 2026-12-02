@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,7 +44,7 @@ fun SettingSectionTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 可点击行：标题+副标题+右侧箭头 ›（对齐旧版 clickRow；默认 ripple）。 */
+/** 可点击行：标题+副标题+右侧箭头 ›（对齐旧版 clickRow；默认 ripple + 点击轻震动反馈）。 */
 @Composable
 fun SettingClickRow(
     title: String,
@@ -52,10 +53,14 @@ fun SettingClickRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val view = LocalView.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled) {
+                view.performSettingClickHaptic()
+                onClick()
+            }
             .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -75,7 +80,7 @@ fun SettingClickRow(
  * 整行 `toggleable`（本任务）：点击行任意位置（含右侧留白）都能切换，提升大屏/单手可达性；
  * `Role.Switch` 让无障碍读到「开关」语义。**回调只在行上挂一次** —— Switch 自身的
  * `onCheckedChange` 传 null（避免「点开关」时行 toggleable 与开关回调双触发；
- * Switch 仍按 `enabled` 正常显隐灰显）。
+ * Switch 仍按 `enabled` 正常显隐灰显）。切换时触发触感震动反馈。
  */
 @Composable
 fun SettingSwitchRow(
@@ -86,6 +91,7 @@ fun SettingSwitchRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val view = LocalView.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -93,7 +99,10 @@ fun SettingSwitchRow(
                 value = checked,
                 enabled = enabled,
                 role = Role.Switch,
-                onValueChange = onChange,
+                onValueChange = { next ->
+                    view.performSettingToggleHaptic(next)
+                    onChange(next)
+                },
             )
             .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
