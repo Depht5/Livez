@@ -70,6 +70,7 @@ import com.kotlin_livez.app.ui.theme.CustomIcons
 @Composable
 fun DanmuShieldScreen(
     onBack: () -> Unit = { Router.back() },
+    initialUserSiteId: String = AppSettingsController.kGlobalUserShieldSiteId,
     modifier: Modifier = Modifier,
 ) {
     val settings = ServiceContainer.appSettings
@@ -82,8 +83,16 @@ fun DanmuShieldScreen(
 
     var keywordInput by remember { mutableStateOf("") }
     var userInput by remember { mutableStateOf("") }
-    var selectedSiteId by rememberSaveable {
-        mutableStateOf(AppSettingsController.kGlobalUserShieldSiteId)
+    var selectedSiteId by rememberSaveable(initialUserSiteId) {
+        mutableStateOf(
+            if (initialUserSiteId == AppSettingsController.kGlobalUserShieldSiteId ||
+                Sites.allSites.containsKey(initialUserSiteId)
+            ) {
+                initialUserSiteId
+            } else {
+                AppSettingsController.kGlobalUserShieldSiteId
+            },
+        )
     }
     var showClearKeywordsDialog by remember { mutableStateOf(false) }
     var showClearUsersDialog by remember { mutableStateOf(false) }

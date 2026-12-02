@@ -28,6 +28,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.DragInteraction
@@ -121,6 +122,7 @@ import com.kotlin_livez.app.ui.DanmakuOverlayView
 import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.deviceOrientationPolicy
 import com.kotlin_livez.app.ui.useWideLayout
+import com.kotlin_livez.app.ui.components.ChatMessageActionSheet
 import com.kotlin_livez.app.ui.components.DanmuSettingsRows
 import com.kotlin_livez.app.ui.components.DanmuSettingsSheet
 import com.kotlin_livez.app.ui.components.DanmuSettingsSidePanel
@@ -130,6 +132,7 @@ import com.kotlin_livez.app.ui.components.LiveSettingsRows
 import com.kotlin_livez.app.ui.components.LiveSettingsSheet
 import com.kotlin_livez.app.ui.components.LiveSettingsSidePanel
 import com.kotlin_livez.app.ui.components.NetImage
+import com.kotlin_livez.app.ui.components.PlayInfoDialog
 import com.kotlin_livez.app.ui.components.PlayerControlsOverlay
 import com.kotlin_livez.app.ui.components.QualityDialog
 import com.kotlin_livez.app.ui.components.ROOM_MENU_ITEMS_FULLSCREEN
@@ -140,6 +143,7 @@ import com.kotlin_livez.app.ui.components.RoomSheet
 import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SettingSectionTitle
+import com.kotlin_livez.app.ui.components.performSettingClickHaptic
 import com.kotlin_livez.app.ui.nav.liveRoomContainerSharedElement
 import com.kotlin_livez.app.ui.nav.liveRoomCoverSharedElement
 import com.kotlin_livez.app.ui.nav.activateSharedRoom
@@ -789,6 +793,11 @@ fun LiveRoomScreen(
     /* ---------- 弹层状态（单状态驱动，见 ui/components/LiveRoomDialogs.kt）---------- */
 
     var activeSheet by rememberSaveable { mutableStateOf(RoomSheet.None) }
+    // 聊天区长按选中的消息快照：非空时从底部弹出可拉动操作菜单
+    var selectedChatMessage by remember { mutableStateOf<LiveMessage?>(null) }
+    LaunchedEffect(isFullScreen, rxRoomId) {
+        if (selectedChatMessage != null) selectedChatMessage = null
+    }
 
     // 全屏弹幕设置/直播设置右侧小窗打开时 BACK 仅关小窗（不退全屏/不退出直播间）。注册位置
     // 晚于上方两个 BackHandler：同组合内后注册的启用回调优先生效（task 08-29-nav-anim-danmu-panel）。
@@ -1467,6 +1476,7 @@ fun LiveRoomScreen(
                 TAB_KEY_CHAT -> ChatTabSection(
                     controller = controller,
                     listState = chatListState,
+                    onLongPressMessage = { msg -> selectedChatMessage = msg },
                 )
                 TAB_KEY_SUPER_CHAT -> SuperChatTabContent(superChats)
                 TAB_KEY_FOLLOW -> FollowTabContent(
@@ -1646,7 +1656,10 @@ fun LiveRoomScreen(
             exit = slideOutHorizontally(animationSpec = tween(280)) { fullX -> fullX },
             modifier = Modifier.fillMaxSize(),
         ) {
-            DanmuShieldScreen(onBack = { showDanmuShieldPage = false })
+            DanmuShieldScreen(
+                onBack = { showDanmuShieldPage = false },
+                initialUserSiteId = rxSite?.id ?: siteId,
+            )
         }
     }
 
@@ -1676,6 +1689,7 @@ fun LiveRoomScreen(
                     RoomMenuAction.DanmuSettings -> activeSheet = RoomSheet.DanmuSettings
                     RoomMenuAction.LiveSettings -> activeSheet = RoomSheet.LiveSettings
                     RoomMenuAction.DanmuShield -> openDanmuShield()
+                    RoomMenuAction.PlayInfo -> activeSheet = RoomSheet.PlayInfo
                     RoomMenuAction.CopyLink -> copyToClipboard(controller.copyUrl() ?: "", "已复制直播间链接")
                     RoomMenuAction.CopyPlayUrl -> copyPlayUrlToClipboard()
                     RoomMenuAction.Share -> shareRoom()
@@ -1740,6 +1754,60 @@ fun LiveRoomScreen(
                 onDismiss = { activeSheet = RoomSheet.None },
             )
         }
+
+        RoomSheet.PlayInfo -> PlayInfoDialog(
+            controller = controller,
+            onDismiss = { activeSheet = RoomSheet.None },
+        )
+    }
+
+    // 聊天区长按消息可拉动底部菜单（竖屏与宽屏均从屏幕下方弹出）
+    selectedChatMessage?.let { targetMsg ->
+        ChatMessageActionSheet(
+            message = targetMsg,
+            onShieldContent = {
+                selectedChatMessage = null
+                val settings = ServiceContainer.appSettings
+                val keyword = controller.normalizeShieldKeyword(targetMsg.message)
+                if (keyword.isEmpty()) {
+                    Router.toast("弹幕内容为空")
+                } else {
+                    settings.addShieldList(keyword)
+                    if (!settings.danmuShieldEnable.value) {
+                        settings.setDanmuShieldEnable(true)
+                    }
+                    if (!settings.danmuKeywordShieldEnable.value) {
+                        settings.setDanmuKeywordShieldEnable(true)
+                    }
+                    controller.pruneShieldedMessages()
+                    Router.toast("已屏蔽该弹幕内容")
+                }
+            },
+            onShieldUser = {
+                selectedChatMessage = null
+                val settings = ServiceContainer.appSettings
+                val userName = targetMsg.userName.trim()
+                if (userName.isEmpty() || userName == "LiveSysMessage") {
+                    Router.toast("无法屏蔽该用户")
+                } else {
+                    val currentSiteId = rxSite?.id ?: siteId
+                    settings.addUserShieldList(userName, siteId = currentSiteId)
+                    if (!settings.danmuShieldEnable.value) {
+                        settings.setDanmuShieldEnable(true)
+                    }
+                    if (!settings.danmuUserShieldEnable.value) {
+                        settings.setDanmuUserShieldEnable(true)
+                    }
+                    controller.pruneShieldedMessages()
+                    Router.toast("已屏蔽用户：$userName")
+                }
+            },
+            onCopyMessage = {
+                selectedChatMessage = null
+                copyToClipboard(targetMsg.message, "已复制弹幕")
+            },
+            onDismiss = { selectedChatMessage = null },
+        )
     }
 }
 
@@ -1851,6 +1919,7 @@ private fun buildTabEntries(siteId: String, contributionRankEnable: Boolean): Li
 private fun ChatTabSection(
     controller: LiveRoomController,
     listState: LazyListState,
+    onLongPressMessage: (LiveMessage) -> Unit,
 ) {
     val messages by controller.messages.collectAsStateWithLifecycle()
     val disableAutoScroll by controller.disableAutoScroll.collectAsStateWithLifecycle()
@@ -1889,6 +1958,7 @@ private fun ChatTabSection(
             }
             controller.setDisableAutoScroll(false)
         },
+        onLongPressMessage = onLongPressMessage,
     )
 }
 
@@ -1896,6 +1966,7 @@ private fun ChatTabSection(
  * 聊天列表 —— 对应原 MessagesAdapter：
  * 用户名（灰）+ 正文（深色）两段式；系统消息整行灰色；行距 8dp。
  * 上滑暂停自动滚底、贴底恢复（等价原 RecyclerView.canScrollVertically(1) 判断）。
+ * 长按非系统消息弹出底部操作菜单（屏蔽内容 / 屏蔽用户 / 复制弹幕）。
  *
  * 根容器为 `Box`（task 10-17-ui-material3-details-and-redesign）：底层仍是原来的
  * `LazyColumn`（key 与列表动画一字未动），其上叠加「↓ 回到底部」悬浮胶囊。
@@ -1903,6 +1974,7 @@ private fun ChatTabSection(
  * @param showJumpToBottom 是否显示回到底部胶囊（= `controller.disableAutoScroll`，
  *        由用户在列表内上滑离底置位；胶囊点击经 [onJumpToBottom] 清回跟随意图）。
  * @param onJumpToBottom 胶囊点击：恢复自动跟随并平滑滚回最新消息。
+ * @param onLongPressMessage 长按用户弹幕消息回调。
  */
 @Composable
 private fun ChatTabContent(
@@ -1910,9 +1982,11 @@ private fun ChatTabContent(
     listState: LazyListState,
     showJumpToBottom: Boolean,
     onJumpToBottom: () -> Unit,
+    onLongPressMessage: (LiveMessage) -> Unit,
 ) {
     // 弹幕气泡开关（设置 → 其他；task 08-29-chat-pin-bubble-follow-grid）
     val danmuBubble by ServiceContainer.appSettings.danmuBubble.collectAsStateWithLifecycle()
+    val view = LocalView.current
     // 两段式行内配色：仅随主题变化；作为逐行 remember 的 key 按值比较（ui-compose 条目 28）
     val messageColors = ChatMessageColors(
         userName = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1933,27 +2007,48 @@ private fun ChatTabContent(
                 val messageText = remember(msg.id, messageColors) {
                     buildMessageText(msg, messageColors)
                 }
-                Text(
-                    text = messageText,
-                    fontSize = 14.sp,
-                    // 弹幕气泡：开启时加主题容器色圆角背景（与单选对话框选中药丸同源
-                    // primaryContainer alpha 0.7；无阴影，用户定标）；关闭为现状纯文本。
-                    // padding 外层为两模式一致的页边距，背景仅包裹文本内容（气泡状）。
+                val isSystemMessage = msg.userName == "LiveSysMessage"
+                Box(
                     modifier = Modifier
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .fillMaxWidth()
                         .then(
-                            if (danmuBubble) {
+                            if (isSystemMessage) {
                                 Modifier
-                                    .background(
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                        RoundedCornerShape(8.dp),
-                                    )
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                             } else {
-                                Modifier
+                                // 无点击视觉涟漪反馈（indication = null），并关闭系统默认 LONG_PRESS 震动
+                                //（小米澎湃 OS 4 上易呈嗡嗡感），改用项目统一的线性马达清脆触感反馈。
+                                Modifier.combinedClickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    hapticFeedbackEnabled = false,
+                                    onClick = {},
+                                    onLongClick = {
+                                        view.performSettingClickHaptic()
+                                        onLongPressMessage(msg)
+                                    },
+                                )
                             },
-                        ),
-                )
+                        )
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = messageText,
+                        fontSize = 14.sp,
+                        // 弹幕气泡：开启时加主题容器色圆角背景（与单选对话框选中药丸同源
+                        // primaryContainer alpha 0.7；无阴影，用户定标）；关闭为现状纯文本。
+                        // padding 外层为两模式一致的页边距，背景仅包裹文本内容（气泡状）。
+                        modifier = if (danmuBubble) {
+                            Modifier
+                                .background(
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                    RoundedCornerShape(8.dp),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        } else {
+                            Modifier
+                        },
+                    )
+                }
             }
         }
         // 「↓ 回到底部」悬浮胶囊（task 10-17-ui-material3-details-and-redesign）：

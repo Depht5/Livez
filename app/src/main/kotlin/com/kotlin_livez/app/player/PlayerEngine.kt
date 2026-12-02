@@ -654,6 +654,61 @@ class PlayerEngine private constructor() {
         if (!ensureReady("getPropertyBoolean/$name")) null
         else runCatching { MPVLib.getPropertyBoolean(name) }.getOrNull()
 
+    /**
+     * 按需读取当前 mpv 播放诊断快照（供直播间「播放信息」弹窗展示与定时刷新）。
+     *
+     * 仅在弹窗打开期间按需调用，不注册常驻 mpv 属性观察，关闭弹窗后零 JNI 回调开销；
+     * 播放器尚未初始化或已销毁时直接返回空快照，不产生刷屏警告日志。
+     */
+    fun readPlaybackInfo(): PlaybackInfoSnapshot {
+        if (!created) return PlaybackInfoSnapshot.EMPTY
+        val currentState = _state.value
+
+        fun readStr(name: String): String? =
+            runCatching { MPVLib.getPropertyString(name) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+
+        fun readDouble(name: String): Double? =
+            runCatching { MPVLib.getPropertyDouble(name) }.getOrNull()?.takeIf { !it.isNaN() && it.isFinite() }
+
+        fun readInt(name: String): Int? =
+            runCatching { MPVLib.getPropertyInt(name) }.getOrNull()
+
+        val width = readInt("video-params/w")?.takeIf { it > 0 } ?: currentState.width
+        val height = readInt("video-params/h")?.takeIf { it > 0 } ?: currentState.height
+        val fps = readDouble("estimated-vf-fps")?.takeIf { it > 0.0 }
+            ?: readDouble("container-fps")?.takeIf { it > 0.0 }
+        val voDrop = readInt("frame-drop-count")
+        val decDrop = readInt("decoder-frame-drop-count")
+        val droppedFrames = if (voDrop == null && decDrop == null) {
+            null
+        } else {
+            (voDrop ?: 0).coerceAtLeast(0) + (decDrop ?: 0).coerceAtLeast(0)
+        }
+        val cacheDuration = readDouble("demuxer-cache-duration")?.takeIf { it >= 0.0 }
+            ?: bufferMs.takeIf { it > 0L }?.let { it / 1000.0 }
+
+        return PlaybackInfoSnapshot(
+            mediaLoaded = mediaLoaded,
+            hwdecCurrent = readStr("hwdec-current"),
+            videoOutput = readStr("current-vo") ?: voOption,
+            videoCodec = readStr("video-codec") ?: readStr("video-format"),
+            width = width,
+            height = height,
+            pixelFormat = readStr("video-params/pixelformat"),
+            fps = fps,
+            videoBitrateBps = readDouble("video-bitrate")?.takeIf { it > 0.0 },
+            audioCodec = readStr("audio-codec") ?: readStr("audio-codec-name"),
+            audioSampleRate = readInt("audio-params/samplerate")?.takeIf { it > 0 },
+            audioChannels = readInt("audio-params/channel-count")?.takeIf { it > 0 },
+            audioBitrateBps = readDouble("audio-bitrate")?.takeIf { it > 0.0 },
+            cacheDurationSec = cacheDuration,
+            cacheSpeedBytesPerSec = readDouble("cache-speed")?.takeIf { it > 0.0 },
+            droppedFrames = droppedFrames,
+            playbackSpeed = readDouble("speed")?.takeIf { it > 0.0 } ?: currentState.speed,
+            volume = readDouble("volume") ?: currentState.volume,
+        )
+    }
+
     fun releaseSession(sessionId: Long) {
         synchronized(lifecycleLock) {
             if (activeSessionId != sessionId) {
@@ -695,3 +750,105 @@ class MpvInitConfig(
     /** demuxer 前向缓存上限（MB），接入 AppSettingsController.playerBufferSize（默认 32，范围 8..128） */
     val bufferSizeMb: Int = 32,
 )
+
+/**
+ * 直播间「播放信息」弹窗使用的只读诊断快照（纯数据 + 格式化条目生成，便于单元测试）。
+ */
+data class PlaybackInfoSnapshot(
+    val mediaLoaded: Boolean = false,
+    val hwdecCurrent: String? = null,
+    val videoOutput: String? = null,
+    val videoCodec: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val pixelFormat: String? = null,
+    val fps: Double? = null,
+    val videoBitrateBps: Double? = null,
+    val audioCodec: String? = null,
+    val audioSampleRate: Int? = null,
+    val audioChannels: Int? = null,
+    val audioBitrateBps: Double? = null,
+    val cacheDurationSec: Double? = null,
+    val cacheSpeedBytesPerSec: Double? = null,
+    val droppedFrames: Int? = null,
+    val playbackSpeed: Double? = null,
+    val volume: Double? = null,
+) {
+    /**
+     * 转为「标题 -> 展示值」有序列表，供播放信息弹窗展示。
+     * 核心实时指标（分辨率/帧率/码率/缓冲/下载速率/丢帧）置顶，其余编解码与地址信息随后。
+     */
+    fun toDisplayEntries(
+        playUrl: String = "",
+    ): List<Pair<String, String>> {
+        val entries = mutableListOf<Pair<String, String>>()
+
+        val resolutionText = if (width != null && height != null && width > 0 && height > 0) {
+            val fmt = pixelFormat?.takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+            if (fmt != null) "${width} × ${height}（$fmt）" else "${width} × ${height}"
+        } else {
+            "未知"
+        }
+        entries += "视频分辨率" to resolutionText
+
+        val fpsText = fps?.takeIf { it > 0.0 && it.isFinite() }?.let {
+            String.format(java.util.Locale.US, "%.1f fps", it)
+        } ?: "未知"
+        entries += "视频帧率" to fpsText
+        entries += "视频码率" to formatBitrate(videoBitrateBps)
+
+        val cacheText = cacheDurationSec?.takeIf { it >= 0.0 && it.isFinite() }?.let {
+            String.format(java.util.Locale.US, "%.1f 秒", it)
+        } ?: "未知"
+        entries += "缓冲时长" to cacheText
+        entries += "下载速率" to formatByteRate(cacheSpeedBytesPerSec)
+        entries += "丢帧统计" to "${(droppedFrames ?: 0).coerceAtLeast(0)} 帧"
+
+        val hwdecText = when {
+            !hwdecCurrent.isNullOrBlank() && !hwdecCurrent.equals("no", ignoreCase = true) -> hwdecCurrent
+            mediaLoaded -> "软件解码"
+            else -> "无（尚未开始播放）"
+        }
+        entries += "硬件解码" to hwdecText
+        entries += "视频输出" to (videoOutput?.takeIf { it.isNotBlank() } ?: "未知")
+        entries += "视频编码" to (videoCodec?.takeIf { it.isNotBlank() } ?: "未知")
+
+        entries += "音频编码" to (audioCodec?.takeIf { it.isNotBlank() } ?: "未知")
+        val audioDetails = buildList {
+            audioSampleRate?.takeIf { it > 0 }?.let { add("$it Hz") }
+            audioChannels?.takeIf { it > 0 }?.let { add("$it 声道") }
+            audioBitrateBps?.takeIf { it > 0.0 && it.isFinite() }?.let { add(formatBitrate(it)) }
+        }
+        entries += "音频参数" to (audioDetails.joinToString(" · ").ifEmpty { "未知" })
+
+        val urlTrimmed = playUrl.trim()
+        if (urlTrimmed.isNotEmpty()) {
+            entries += "播放地址" to urlTrimmed
+        }
+        return entries
+    }
+
+    companion object {
+        val EMPTY = PlaybackInfoSnapshot()
+
+        internal fun formatBitrate(bps: Double?): String {
+            if (bps == null || bps <= 0.0 || !bps.isFinite()) return "未知"
+            return when {
+                bps >= 1_000_000.0 -> String.format(java.util.Locale.US, "%.2f Mbps", bps / 1_000_000.0)
+                bps >= 1_000.0 -> String.format(java.util.Locale.US, "%.0f kbps", bps / 1_000.0)
+                else -> "${bps.toInt()} bps"
+            }
+        }
+
+        internal fun formatByteRate(bytesPerSec: Double?): String {
+            if (bytesPerSec == null || bytesPerSec <= 0.0 || !bytesPerSec.isFinite()) return "--"
+            return when {
+                bytesPerSec >= 1024.0 * 1024.0 ->
+                    String.format(java.util.Locale.US, "%.2f MB/s", bytesPerSec / (1024.0 * 1024.0))
+                bytesPerSec >= 1024.0 ->
+                    String.format(java.util.Locale.US, "%.1f KB/s", bytesPerSec / 1024.0)
+                else -> "${bytesPerSec.toInt()} B/s"
+            }
+        }
+    }
+}

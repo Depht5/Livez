@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,24 +33,38 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.app.modules.live_room.LiveRoomController
+import com.kotlin_livez.app.player.PlayerEngine
 import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.core.model.LiveMessage
+import com.kotlin_livez.core.model.LiveMessageType
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /** ⋮ 菜单动作（对齐旧 LiveRoomSheets.showMenuSheet 的 items 顺序与文案）。 */
@@ -59,6 +74,7 @@ enum class RoomMenuAction(val label: String) {
     DanmuSettings("弹幕设置"),
     LiveSettings("直播设置"),
     DanmuShield("弹幕屏蔽"),
+    PlayInfo("播放信息"),
     CopyLink("复制链接"),
     CopyPlayUrl("复制播放直链"),
     Share("分享"),
@@ -67,11 +83,12 @@ enum class RoomMenuAction(val label: String) {
 
 /**
  * 全屏 ⋮ 菜单（task 08-31-live-room-menu-brightness-fix：去掉清晰度/播放线路/弹幕设置——
- * 全屏控制层底栏已有这三个入口，菜单不再重复）。
+ * 全屏控制层底栏已有这三个入口，菜单不再重复；「弹幕屏蔽」下方新增「播放信息」）。
  */
 val ROOM_MENU_ITEMS_FULLSCREEN = listOf(
     RoomMenuAction.LiveSettings,
     RoomMenuAction.DanmuShield,
+    RoomMenuAction.PlayInfo,
     RoomMenuAction.CopyLink,
     RoomMenuAction.CopyPlayUrl,
     RoomMenuAction.Share,
@@ -80,12 +97,14 @@ val ROOM_MENU_ITEMS_FULLSCREEN = listOf(
 
 /**
  * 非全屏 ⋮ 菜单（同一任务：去掉刷新直播间/清晰度/弹幕设置——竖屏底栏刷新按钮与
- * 控制层清晰度/弹幕设置入口已覆盖，菜单不再重复；播放线路竖屏无入口，保留）。
+ * 控制层清晰度/弹幕设置入口已覆盖，菜单不再重复；播放线路竖屏无入口，保留；
+ * 「弹幕屏蔽」下方新增「播放信息」）。
  */
 val ROOM_MENU_ITEMS_PORTRAIT = listOf(
     RoomMenuAction.Line,
     RoomMenuAction.LiveSettings,
     RoomMenuAction.DanmuShield,
+    RoomMenuAction.PlayInfo,
     RoomMenuAction.CopyLink,
     RoomMenuAction.CopyPlayUrl,
     RoomMenuAction.Share,
@@ -94,15 +113,14 @@ val ROOM_MENU_ITEMS_PORTRAIT = listOf(
 /**
  * 直播间弹层集合（Compose 版）—— 替换旧 View 体系 `ui/LiveRoomSheets.kt`，
  * 对应 Flutter `showQualitySheet`/`showPlayUrlsSheet`/`showDanmuSettingsSheet`/
- * `showLiveSettingsSheet` 的 Android 简化版（弹幕屏蔽已迁至独立页 `DanmuShieldScreen`）。
+ * `showLiveSettingsSheet`/`showDebugInfo` 的 Android 实现（弹幕屏蔽已迁至独立页 `DanmuShieldScreen`）。
  *
- * **文件位置说明**：五种弹层 + ⋮ 菜单约 300 行，独立成文件避免 LiveRoomScreen.kt
- * 膨胀；沿用「弹层只发动作与持久化，不做控制器逻辑」惯例（dialogs stay in the View layer）。
- * 字段/setter/文案逐项对照旧 LiveRoomSheets 1:1 搬运。
+ * **文件位置说明**：弹层与聊天消息底部操作菜单独立成文件避免 LiveRoomScreen.kt 膨胀；
+ * 沿用「弹层只发动作与持久化，不做控制器逻辑」惯例（dialogs stay in the View layer）。
  */
 
 /** 弹层种类（LiveRoomScreen 用单个状态驱动显示哪个弹层；弹幕屏蔽已迁至独立页面 DanmuShieldScreen）。 */
-enum class RoomSheet { None, Menu, Quality, Line, DanmuSettings, LiveSettings }
+enum class RoomSheet { None, Menu, Quality, Line, DanmuSettings, LiveSettings, PlayInfo }
 
 /* ---------- ⋮ 菜单 ---------- */
 
@@ -116,12 +134,13 @@ fun RoomMenuDialog(
     onAction: (RoomMenuAction) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val view = LocalView.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = "直播间菜单", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface) },
         confirmButton = {},
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 items.forEach { action ->
                     Text(
                         text = action.label,
@@ -129,12 +148,214 @@ fun RoomMenuDialog(
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onAction(action) }
+                            .clickable {
+                                view.performSettingClickHaptic()
+                                onAction(action)
+                            }
                             .padding(vertical = 12.dp),
                     )
                 }
             }
         },
+    )
+}
+
+/* ---------- 播放信息 ---------- */
+
+/**
+ * 播放信息弹窗：按需每秒轮询一次 [PlayerEngine.readPlaybackInfo]，展示当前分辨率/帧率/码率/
+ * 缓冲/下载速率/丢帧及编解码、播放地址等实时诊断数据。
+ */
+@Composable
+fun PlayInfoDialog(
+    controller: LiveRoomController,
+    onDismiss: () -> Unit,
+) {
+    val view = LocalView.current
+    val playUrls by controller.playUrls.collectAsStateWithLifecycle()
+    val currentPlayUrl = playUrls.getOrNull(controller.currentLineIndex).orEmpty()
+
+    var snapshot by remember { mutableStateOf(PlayerEngine.instance.readPlaybackInfo()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            snapshot = PlayerEngine.instance.readPlaybackInfo()
+            delay(1000L)
+        }
+    }
+
+    val entries = remember(snapshot, currentPlayUrl) {
+        snapshot.toDisplayEntries(playUrl = currentPlayUrl)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "播放信息",
+                fontSize = 17.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                entries.forEach { (label, value) ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = value,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    view.performSettingClickHaptic()
+                    onDismiss()
+                },
+            ) {
+                Text(text = "关闭")
+            }
+        },
+    )
+}
+
+/* ---------- 聊天消息长按底部菜单 ---------- */
+
+/**
+ * 聊天区消息长按弹出的可拉动底部菜单：
+ * - 顶部预览卡片显示「用户名：弹幕内容」（SC 保留「【醒目】」前缀）；
+ * - 下方列出三个操作项：「屏蔽该弹幕内容」「屏蔽该用户」「复制弹幕」。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatMessageActionSheet(
+    message: LiveMessage,
+    onShieldContent: () -> Unit,
+    onShieldUser: () -> Unit,
+    onCopyMessage: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val view = LocalView.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+        ) {
+            val userPrefix = if (message.type == LiveMessageType.superChat) {
+                "【醒目】${message.userName}"
+            } else {
+                message.userName
+            }
+            val headerText = buildAnnotatedString {
+                if (userPrefix.isNotBlank()) {
+                    withStyle(
+                        SpanStyle(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    ) {
+                        append("$userPrefix：")
+                    }
+                }
+                withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurface)) {
+                    append(message.message)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = headerText,
+                    fontSize = 14.sp,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                ChatMessageActionItem(
+                    label = "屏蔽该弹幕内容",
+                    onClick = {
+                        view.performSettingClickHaptic()
+                        onShieldContent()
+                    },
+                )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                ChatMessageActionItem(
+                    label = "屏蔽该用户",
+                    onClick = {
+                        view.performSettingClickHaptic()
+                        onShieldUser()
+                    },
+                )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                ChatMessageActionItem(
+                    label = "复制弹幕",
+                    onClick = {
+                        view.performSettingClickHaptic()
+                        onCopyMessage()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatMessageActionItem(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = label,
+        fontSize = 15.sp,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 15.dp),
     )
 }
 

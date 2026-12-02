@@ -1337,6 +1337,27 @@ class LiveRoomController(
     private fun isUserShielded(userName: String): Boolean =
         appSettings.shouldShieldUser(userName, site?.id)
 
+    /** 归一化待写入关键词屏蔽表的弹幕文本，确保与 [isKeywordShielded] 匹配口径一致。 */
+    fun normalizeShieldKeyword(text: String): String = normalizeMessageText(text)
+
+    /**
+     * 按最新屏蔽规则立即清理当前聊天列表与待合并缓冲中的命中消息
+     * （供聊天区长按快捷屏蔽「屏蔽该弹幕内容 / 屏蔽该用户」后即时生效）。
+     */
+    fun pruneShieldedMessages() {
+        pendingChatBuffer.removeAll { msg -> shouldPruneChatMessage(msg) }
+        val current = _messages.value
+        val filtered = current.filterNot { msg -> shouldPruneChatMessage(msg) }
+        if (filtered.size != current.size) {
+            _messages.value = filtered
+        }
+    }
+
+    private fun shouldPruneChatMessage(msg: LiveMessage): Boolean {
+        if (msg.userName == "LiveSysMessage") return false
+        return isUserShielded(msg.userName) || isKeywordShielded(msg)
+    }
+
     private fun normalizeUserName(userName: String): String {
         return userName.trim()
     }
