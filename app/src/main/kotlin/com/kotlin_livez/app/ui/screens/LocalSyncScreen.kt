@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -49,8 +48,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -71,6 +70,7 @@ import com.kotlin_livez.app.ui.components.QrCodeImage
 import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SyncDeviceRow
+import com.kotlin_livez.app.ui.components.performSettingClickHaptic
 import com.kotlin_livez.app.ui.theme.CustomIcons
 
 /**
@@ -90,6 +90,7 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     // 服务会话启动（task 10-25-lan-sync-polish）：先启动再建控制器，保证控制器 init 的首包
     // hello/info 不会早于 UDP 就绪（install 幂等；退出由 AppNavHost 栈监视统一 stop）
     val appContext = LocalContext.current
+    val view = LocalView.current
     val controller = remember {
         SyncService.install(appContext)
         LocalSyncController()
@@ -326,7 +327,7 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 28.dp, end = 16.dp),
+                    .padding(start = 28.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -336,19 +337,17 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                // 胶囊文字「刷新」（task 10-25-lan-sync-batch-ui）：样式复刻关注页右上角
-                // 「刷新」（primary 底 surface 字、13sp），圆角改 CircleShape 胶囊；
-                        // 纵向内边距 2dp（用户反馈三轮：6→4→3→2dp，观感过高）
+                // 轻量文字「刷新」：无胶囊底，字体颜色与弹幕屏蔽页「清空」按钮一致跟随主题色 primary
                 Text(
                     text = "刷新",
                     fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.surface,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
-                        // 先 clip 再 background/clickable（同 FollowTopBar）：防水波纹溢出为直角矩形
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape)
-                        .clickable { SyncService.refreshClients() }
-                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                        .clickable {
+                            view.performSettingClickHaptic()
+                            SyncService.refreshClients()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                 )
             }
 

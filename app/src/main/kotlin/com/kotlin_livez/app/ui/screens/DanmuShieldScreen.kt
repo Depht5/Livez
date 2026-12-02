@@ -200,8 +200,14 @@ fun DanmuShieldScreen(
             // ===== 关键词屏蔽 =====
             SectionHeaderWithAction(
                 title = "关键词屏蔽",
-                actionLabel = if (shieldList.isNotEmpty()) "清空" else null,
-                onAction = { showClearKeywordsDialog = true },
+                actionLabel = "清空",
+                onAction = {
+                    if (shieldList.isEmpty()) {
+                        Router.toast("当前没有可清空的屏蔽关键词")
+                    } else {
+                        showClearKeywordsDialog = true
+                    }
+                },
             )
             SettingGroupCard {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -276,8 +282,14 @@ fun DanmuShieldScreen(
             // ===== 用户屏蔽 =====
             SectionHeaderWithAction(
                 title = "用户屏蔽",
-                actionLabel = if (currentGroupUsers.isNotEmpty()) "清空" else null,
-                onAction = { showClearUsersDialog = true },
+                actionLabel = "清空",
+                onAction = {
+                    if (currentGroupUsers.isEmpty()) {
+                        Router.toast("当前分组没有可清空的屏蔽用户")
+                    } else {
+                        showClearUsersDialog = true
+                    }
+                },
             )
             SettingGroupCard {
                 Column(modifier = Modifier.padding(16.dp)) {
