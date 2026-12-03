@@ -2054,7 +2054,8 @@ private fun ChatTabContent(
             visible = showJumpToBottom,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 12.dp),
+                .navigationBarsPadding()
+                .padding(bottom = 20.dp),
             enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.92f),
             exit = fadeOut(tween(150)),
         ) {

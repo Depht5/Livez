@@ -603,16 +603,13 @@ private fun MainNavigationRail(currentIndex: Int, onSelect: (Int) -> Unit) {
         } else {
             MaterialTheme.colorScheme.secondaryContainer
         }
+        val isDarkRail = LocalAppDarkTheme.current
         val railSelectedTint = if (isMiuix) {
-            MiuixTheme.colorScheme.onTertiaryContainer
+            MiuixTheme.colorScheme.onSurface
         } else {
-            MaterialTheme.colorScheme.onSecondaryContainer
+            MaterialTheme.colorScheme.onSurface
         }
-        val railUnselectedTint = if (isMiuix) {
-            MiuixTheme.colorScheme.onSurfaceContainerVariant
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        }
+        val railUnselectedTint = railSelectedTint.copy(alpha = if (isDarkRail) 0.78f else 0.74f)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -760,16 +757,14 @@ private fun MainBottomBar(
     } else {
         basePillColor
     }
+    // 加深底栏图标与文字对比度：选中态取全不透明 onSurface，未选中态取较高透明度的 onSurface，
+    // 在浅色/深色及毛玻璃/液态玻璃材质下均保持清晰辨识度。
     val selectedTint = if (isMiuix) {
-        MiuixTheme.colorScheme.onTertiaryContainer
+        MiuixTheme.colorScheme.onSurface
     } else {
-        MaterialTheme.colorScheme.onSecondaryContainer
+        MaterialTheme.colorScheme.onSurface
     }
-    val unselectedTint = if (isMiuix) {
-        MiuixTheme.colorScheme.onSurfaceContainerVariant
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val unselectedTint = selectedTint.copy(alpha = if (isDark) 0.78f else 0.74f)
 
     val barContent: @Composable BoxScope.() -> Unit = {
         // Miuix 标准贴底栏顶部细分隔线（对齐 HyperOS 底部导航栏顶边）
@@ -854,7 +849,7 @@ private fun MainBottomBar(
                                     color = contentTint,
                                     fontSize = 11.sp,
                                     lineHeight = 13.sp,
-                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     maxLines = 1,
                                     softWrap = false,
                                 )

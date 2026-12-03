@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,11 +43,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -56,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.kotlin_livez.app.ui.theme.AppGlassEffect
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
 import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
@@ -112,12 +116,17 @@ val LocalTopBarOverlayPadding = compositionLocalOf { 0.dp }
 fun isMiuixTopBarBlurEnabled(): Boolean =
     resolveActiveGlassEffect() != AppGlassEffect.Off
 
+/** 子页面顶栏底缘向下延展的渐变羽化尾翼高度（不拦截点击，也不计入列表顶部避让高度）。 */
+private val SubPageTopBarGradientTail = 22.dp
+
 /**
  * 二级页通用脚手架（顶栏 + 内容区）：
- * - Miuix（Android 12+ 且玻璃效果非关闭）且 [enableTopBarBlur] 为真：内容区全屏铺底并作为玻璃背景采集源，
- *   [AppTopBar] 悬浮叠在顶部并按档位施加毛玻璃或液态玻璃，同时通过参数与 [LocalTopBarOverlayPadding]
- *   下发实测顶栏高度（含状态栏 inset），供列表 `contentPadding` / 滚动列顶部留白与下拉刷新使用；
- * - Material 3 / Android 12 以下 / 玻璃效果关闭 / 显式禁用：保持既有垂直 `Column` 堆叠布局，零额外开销。
+ * - Miuix 且 [enableTopBarBlur] 为真：内容区全屏铺底，[AppTopBar] 悬浮叠在顶部并由底层
+ *   [SubPageTopBarBackdrop] 提供向底缘平滑消融的渐变过渡（消除生硬直线）：
+ *   - 玻璃关闭：纯竖向主题色渐变过渡，零离屏开销；
+ *   - 毛玻璃：Haze 原生渐进模糊 + 柔和竖向渐变过渡；
+ *   - 液态玻璃：柔和竖向渐变过渡 + 返回按钮改为液态玻璃悬浮圆形按钮；
+ * - Material 3 或显式禁用 [enableTopBarBlur]：保持既有垂直 `Column` 堆叠布局。
  */
 @Composable
 fun AppPageScaffold(
@@ -128,8 +137,9 @@ fun AppPageScaffold(
     enableTopBarBlur: Boolean = true,
     content: @Composable (topBarPadding: Dp) -> Unit,
 ) {
-    val activeGlass = if (enableTopBarBlur) resolveActiveGlassEffect() else AppGlassEffect.Off
-    if (activeGlass == AppGlassEffect.Off) {
+    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    val useOverlayTopBar = isMiuix && enableTopBarBlur
+    if (!useOverlayTopBar) {
         Column(
             modifier = modifier
                 .fillMaxSize()
@@ -149,6 +159,7 @@ fun AppPageScaffold(
         return
     }
 
+    val activeGlass = resolveActiveGlassEffect()
     val surfaceColor = MaterialTheme.colorScheme.surface
     val glassState = rememberAppGlassBackdropState(backgroundColor = surfaceColor, effect = activeGlass)
     val density = LocalDensity.current
@@ -173,11 +184,18 @@ fun AppPageScaffold(
                 content(topBarHeightDp)
             }
         }
+        SubPageTopBarBackdrop(
+            height = topBarHeightDp + SubPageTopBarGradientTail,
+            surfaceColor = surfaceColor,
+            glassState = glassState,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
         AppTopBar(
             title = title,
             onBack = onBack,
             actions = actions,
             glassState = glassState,
+            transparentContainer = true,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .onSizeChanged { size ->
@@ -191,8 +209,68 @@ fun AppPageScaffold(
 }
 
 /**
+ * 子页面顶栏底缘渐变过渡背景层（不含点击拦截，不参与顶栏高度测量）：
+ * - `Off`：纯主题色由顶向下平滑渐隐到透明；
+ * - `Frosted`：Haze 原生渐进模糊（`AppGlassRole.TopBarFade`）叠加轻柔主题色竖向渐变；
+ * - `Liquid`：通透主题色竖向渐变，底部无硬边，衬托前景液态悬浮圆形返回按钮。
+ */
+@Composable
+private fun SubPageTopBarBackdrop(
+    height: Dp,
+    surfaceColor: Color,
+    glassState: AppGlassBackdropState,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = LocalAppDarkTheme.current
+    val gradientBrush = when (glassState.effect) {
+        AppGlassEffect.Off -> Brush.verticalGradient(
+            0.0f to surfaceColor,
+            0.62f to surfaceColor,
+            0.82f to surfaceColor.copy(alpha = 0.78f),
+            0.93f to surfaceColor.copy(alpha = 0.30f),
+            1.0f to Color.Transparent,
+        )
+
+        AppGlassEffect.Frosted -> Brush.verticalGradient(
+            0.0f to surfaceColor.copy(alpha = if (isDark) 0.42f else 0.48f),
+            0.60f to surfaceColor.copy(alpha = if (isDark) 0.30f else 0.36f),
+            0.84f to surfaceColor.copy(alpha = if (isDark) 0.12f else 0.15f),
+            1.0f to Color.Transparent,
+        )
+
+        AppGlassEffect.Liquid -> Brush.verticalGradient(
+            0.0f to surfaceColor.copy(alpha = 0.94f),
+            0.58f to surfaceColor.copy(alpha = 0.84f),
+            0.80f to surfaceColor.copy(alpha = 0.50f),
+            0.93f to surfaceColor.copy(alpha = 0.16f),
+            1.0f to Color.Transparent,
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .then(
+                if (glassState.effect == AppGlassEffect.Frosted) {
+                    Modifier.appGlassSurface(
+                        state = glassState,
+                        role = AppGlassRole.TopBarFade,
+                        baseColor = surfaceColor,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .background(gradientBrush),
+    )
+}
+
+/**
  * 二级页通用顶栏（内置顶部状态栏 inset，调用方页面外层勿重复叠 `.statusBarsPadding()`）：
- * - Miuix：使用 [SmallTopAppBar]（居中标题 + Miuix 图标按钮），传入激活态 [glassState] 时叠加毛玻璃或液态玻璃；
+ * - Miuix：使用 [SmallTopAppBar]（居中标题 + Miuix 图标按钮）；当 [transparentContainer] 为真时
+ *   底色透明以透出外层渐变/毛玻璃背景；液态玻璃档位下将返回按钮渲染为不受 `SmallTopAppBar` 裁剪的
+ *   悬浮圆形液态玻璃按钮；
  * - Material 3：保持既有左对齐 56dp 顶栏规格（48dp 返回区 + 20sp Medium 标题 + 右侧操作槽）。
  */
 @Composable
@@ -202,48 +280,105 @@ fun AppTopBar(
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     glassState: AppGlassBackdropState? = null,
+    transparentContainer: Boolean = false,
 ) {
     if (LocalUiStyle.current == AppUiStyle.Miuix) {
         val glassActive = glassState != null && glassState.isActive
-        val topBarModifier = if (glassActive) {
-            modifier
-                .fillMaxWidth()
-                .appGlassSurface(
-                    state = glassState,
-                    role = AppGlassRole.TopBar,
-                )
+        val isLiquidBackButton = onBack != null &&
+            glassState != null &&
+            glassState.effect == AppGlassEffect.Liquid &&
+            glassState.liquidBackdrop != null
+        val useTransparentBar = transparentContainer || glassActive
+        val legacyGlassModifier = if (!transparentContainer && glassActive) {
+            Modifier.appGlassSurface(
+                state = glassState,
+                role = AppGlassRole.TopBar,
+            )
         } else {
-            modifier
+            Modifier
         }
-        SmallTopAppBar(
-            title = title,
-            modifier = topBarModifier,
-            color = if (glassActive) Color.Transparent else MiuixTheme.colorScheme.surface,
-            titleColor = MiuixTheme.colorScheme.onSurface,
-            defaultWindowInsetsPadding = false,
-            navigationIcon = {
-                if (onBack != null) {
-                    MiuixIconButton(
-                        onClick = onBack,
-                        modifier = Modifier.padding(start = 12.dp),
+
+        Box(modifier = modifier.fillMaxWidth()) {
+            SmallTopAppBar(
+                title = title,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(legacyGlassModifier),
+                color = if (useTransparentBar) Color.Transparent else MiuixTheme.colorScheme.surface,
+                titleColor = MiuixTheme.colorScheme.onSurface,
+                defaultWindowInsetsPadding = false,
+                navigationIcon = {
+                    if (onBack != null) {
+                        if (isLiquidBackButton) {
+                            // 占位保留左翼安全宽度，真实悬浮液态圆形按钮叠在外层非裁剪 Box 中以完整呈现投影与高光
+                            Spacer(
+                                modifier = Modifier
+                                    .padding(start = 12.dp)
+                                    .size(40.dp),
+                            )
+                        } else {
+                            MiuixIconButton(
+                                onClick = onBack,
+                                modifier = Modifier.padding(start = 12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = CustomIcons.Back,
+                                    contentDescription = "返回",
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                    }
+                },
+                actions = {
+                    Row(
+                        modifier = Modifier.padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = actions,
+                    )
+                },
+            )
+            if (isLiquidBackButton) {
+                val view = LocalView.current
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .height(TopAppBarDefaults.CollapsedHeight)
+                        .padding(start = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .appGlassSurface(
+                                state = glassState,
+                                role = AppGlassRole.FloatingCircleButton,
+                                shape = CircleShape,
+                            ),
                     ) {
-                        Icon(
-                            imageVector = CustomIcons.Back,
-                            contentDescription = "返回",
-                            tint = MiuixTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(24.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .clickable {
+                                    view.performSettingClickHaptic()
+                                    onBack()
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = CustomIcons.Back,
+                                contentDescription = "返回",
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
-            },
-            actions = {
-                Row(
-                    modifier = Modifier.padding(end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = actions,
-                )
-            },
-        )
+            }
+        }
         return
     }
 

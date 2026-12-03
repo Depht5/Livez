@@ -10,7 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -31,6 +31,7 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
+import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -54,11 +55,17 @@ enum class AppGlassRole {
     /** 悬浮底栏（高约 64dp 的大胶囊，保留明显边缘折射与柔和投影）。 */
     FloatingBar,
 
-    /** 贴顶栏 / Tab 栏（全宽矩形条，偏清晰模糊 + 底缘克制折射与微高光，不投下阴影）。 */
+    /** 一级页贴顶 Tab / 标题栏（全宽矩形条，偏清晰模糊 + 边缘克制折射，不画底部分隔线、不投下阴影）。 */
     TopBar,
+
+    /** 子页面贴顶栏底缘渐隐层（毛玻璃档位使用 Haze 原生渐进模糊由顶向下平滑消融至完全透明）。 */
+    TopBarFade,
 
     /** 轻量悬浮胶囊（如直播间「回到底部」，紧凑圆润胶囊 + 通透折射高光）。 */
     FloatingPill,
+
+    /** 液态玻璃悬浮圆形按钮（如子页面顶栏返回按钮，正圆通透折射 + 镜面高光 + 轻柔投影）。 */
+    FloatingCircleButton,
 }
 
 /** 玻璃背景采集与渲染状态句柄：屏蔽 Haze 与 Kyant0 Backdrop 差异。 */
@@ -156,28 +163,35 @@ fun Modifier.appGlassSurface(
         AppGlassEffect.Frosted -> {
             val haze = state.hazeState ?: return this
             val style = frostedHazeStyle(role = role, baseColor = resolvedBase, isDark = isDark)
-            val clipped = if (role == AppGlassRole.TopBar) this else this.clip(shape)
-            clipped.hazeEffect(state = haze, style = style)
+            val isTopStrip = role == AppGlassRole.TopBar || role == AppGlassRole.TopBarFade
+            val clipped = if (isTopStrip) this else this.clip(shape)
+            if (role == AppGlassRole.TopBarFade) {
+                clipped.hazeEffect(state = haze, style = style) {
+                    // 子页面顶栏毛玻璃渐进衰减：状态栏与标题区保持满强度，底缘延展带平滑消融到 0
+                    progressive = HazeProgressive.Brush(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black,
+                            0.62f to Color.Black,
+                            0.84f to Color.Black.copy(alpha = 0.52f),
+                            0.94f to Color.Black.copy(alpha = 0.18f),
+                            1.0f to Color.Transparent,
+                        ),
+                    )
+                }
+            } else {
+                clipped.hazeEffect(state = haze, style = style)
+            }
         }
 
         AppGlassEffect.Liquid -> {
             val backdrop = state.liquidBackdrop ?: return this
+            if (role == AppGlassRole.TopBarFade) return this
             val safeShape = if (role == AppGlassRole.TopBar || shape === RectangleShape) {
                 RoundedCornerShape(0.dp)
             } else {
                 shape
             }
             val surfaceTint = liquidSurfaceTint(role = role, baseColor = resolvedBase, isDark = isDark)
-            val bottomSheenColor = if (isDark) {
-                Color.White.copy(alpha = 0.14f)
-            } else {
-                Color.White.copy(alpha = 0.55f)
-            }
-            val bottomHairlineColor = if (isDark) {
-                Color.White.copy(alpha = 0.08f)
-            } else {
-                Color.Black.copy(alpha = 0.06f)
-            }
 
             this.drawBackdrop(
                 backdrop = backdrop,
@@ -205,11 +219,23 @@ fun Modifier.appGlassSurface(
                             )
                         }
 
+                        AppGlassRole.TopBarFade -> Unit
+
                         AppGlassRole.FloatingPill -> {
                             blur((if (isDark) 5.dp else 4.dp).toPx())
                             lens(
                                 refractionHeight = 10.dp.toPx(),
                                 refractionAmount = 18.dp.toPx(),
+                                depthEffect = true,
+                                chromaticAberration = true,
+                            )
+                        }
+
+                        AppGlassRole.FloatingCircleButton -> {
+                            blur((if (isDark) 4.dp else 3.dp).toPx())
+                            lens(
+                                refractionHeight = 10.dp.toPx(),
+                                refractionAmount = 16.dp.toPx(),
                                 depthEffect = true,
                                 chromaticAberration = true,
                             )
@@ -224,13 +250,19 @@ fun Modifier.appGlassSurface(
                             alpha = if (isDark) 0.42f else 0.72f,
                         )
 
-                        // 贴顶栏不做四边高光（避免状态栏顶边与左右屏缘出现亮边），改为底缘细高光线
-                        AppGlassRole.TopBar -> null
+                        // 贴顶栏不做四边高光（避免状态栏顶边与左右屏缘出现亮边，也不额外画底部分隔线）
+                        AppGlassRole.TopBar, AppGlassRole.TopBarFade -> null
 
                         AppGlassRole.FloatingPill -> Highlight(
                             width = 0.75.dp,
                             blurRadius = 0.75.dp,
                             alpha = if (isDark) 0.48f else 0.78f,
+                        )
+
+                        AppGlassRole.FloatingCircleButton -> Highlight(
+                            width = 0.75.dp,
+                            blurRadius = 0.75.dp,
+                            alpha = if (isDark) 0.50f else 0.82f,
                         )
                     }
                 },
@@ -242,37 +274,23 @@ fun Modifier.appGlassSurface(
                             color = Color.Black.copy(alpha = if (isDark) 0.38f else 0.12f),
                         )
 
-                        AppGlassRole.TopBar -> null
+                        AppGlassRole.TopBar, AppGlassRole.TopBarFade -> null
 
                         AppGlassRole.FloatingPill -> Shadow(
                             radius = 12.dp,
                             offset = DpOffset(0.dp, 4.dp),
                             color = Color.Black.copy(alpha = if (isDark) 0.36f else 0.14f),
                         )
+
+                        AppGlassRole.FloatingCircleButton -> Shadow(
+                            radius = 10.dp,
+                            offset = DpOffset(0.dp, 3.dp),
+                            color = Color.Black.copy(alpha = if (isDark) 0.34f else 0.14f),
+                        )
                     }
                 },
                 onDrawSurface = {
                     drawRect(surfaceTint)
-                },
-                onDrawFront = if (role == AppGlassRole.TopBar) {
-                    {
-                        val strokePx = 0.75.dp.toPx()
-                        val y = size.height - strokePx / 2f
-                        drawLine(
-                            color = bottomHairlineColor,
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = strokePx,
-                        )
-                        drawLine(
-                            color = bottomSheenColor,
-                            start = Offset(0f, (y - strokePx).coerceAtLeast(0f)),
-                            end = Offset(size.width, (y - strokePx).coerceAtLeast(0f)),
-                            strokeWidth = strokePx * 0.8f,
-                        )
-                    }
-                } else {
-                    null
                 },
             )
         }
@@ -285,10 +303,10 @@ private fun defaultGlassBaseColor(
     isDark: Boolean,
     isMiuix: Boolean,
 ): Color = when {
-    isMiuix && role == AppGlassRole.TopBar -> MiuixTheme.colorScheme.surface
+    isMiuix && (role == AppGlassRole.TopBar || role == AppGlassRole.TopBarFade) -> MiuixTheme.colorScheme.surface
     isMiuix && isDark -> MiuixTheme.colorScheme.surfaceContainerHighest
     isMiuix -> MiuixTheme.colorScheme.surfaceContainer
-    role == AppGlassRole.TopBar -> MaterialTheme.colorScheme.surface
+    role == AppGlassRole.TopBar || role == AppGlassRole.TopBarFade -> MaterialTheme.colorScheme.surface
     isDark -> MaterialTheme.colorScheme.surfaceContainerHigh
     else -> MaterialTheme.colorScheme.surfaceContainerLow
 }
@@ -312,7 +330,14 @@ private fun frostedHazeStyle(
         noiseFactor = 0f,
     )
 
-    AppGlassRole.FloatingPill -> HazeStyle(
+    AppGlassRole.TopBarFade -> HazeStyle(
+        backgroundColor = baseColor,
+        tint = HazeTint(baseColor.copy(alpha = if (isDark) 0.56f else 0.66f)),
+        blurRadius = 24.dp,
+        noiseFactor = 0f,
+    )
+
+    AppGlassRole.FloatingPill, AppGlassRole.FloatingCircleButton -> HazeStyle(
         backgroundColor = baseColor,
         tint = HazeTint(baseColor.copy(alpha = if (isDark) 0.62f else 0.72f)),
         blurRadius = 20.dp,
@@ -326,6 +351,7 @@ private fun liquidSurfaceTint(
     isDark: Boolean,
 ): Color = when (role) {
     AppGlassRole.FloatingBar -> baseColor.copy(alpha = if (isDark) 0.36f else 0.44f)
-    AppGlassRole.TopBar -> baseColor.copy(alpha = if (isDark) 0.46f else 0.56f)
+    AppGlassRole.TopBar, AppGlassRole.TopBarFade -> baseColor.copy(alpha = if (isDark) 0.46f else 0.56f)
     AppGlassRole.FloatingPill -> baseColor.copy(alpha = if (isDark) 0.46f else 0.54f)
+    AppGlassRole.FloatingCircleButton -> baseColor.copy(alpha = if (isDark) 0.32f else 0.40f)
 }
