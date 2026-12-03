@@ -40,10 +40,11 @@ android {
         // targetSdk 35（Android 15）：强制 edge-to-edge（本 app 已全局 e2e，无行为回归预期）；
         // 系统栏 setter（statusBarColor/navigationBarColor）在 35 弃用，已迁移 enableEdgeToEdge()。
         targetSdk = 35
-        // 预览版本 0.3.0-pre2：Miuix 顶部栏实时毛玻璃（主页/分类/搜索及各子页）、
-        // 聊天区长按操作菜单 Miuix 化重构、回到底部胶囊文案精简，修复下拉刷新拉伸叠色与主按钮深色文字问题。
-        versionCode = 40
-        versionName = "0.3.0-pre2"
+        // 预览版本 0.3.0-pre3：引入 Miuix 液态玻璃与「玻璃效果」三档设置（关闭/毛玻璃/液态玻璃）、
+        // 子页面顶栏渐变过渡与液态悬浮圆形返回按钮，优化毛玻璃悬浮底栏阴影描边、底栏对比度与回到底部高度，
+        // 升级 AGP 9.2 / Kotlin 2.4 / Compose 1.13 工具链。
+        versionCode = 41
+        versionName = "0.3.0-pre3"
     }
 
     compileOptions {
