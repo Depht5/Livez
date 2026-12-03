@@ -81,12 +81,11 @@ class AppGlassBackdropState(
 /**
  * 解析当前环境实际生效的玻璃档位：
  * - Android 12 以下不支持 RenderEffect，统一回落 [AppGlassEffect.Off]；
- * - 当前阶段仅在 Miuix 界面风格下开启（未来为 Material 3 启用时放开此门控并补充 M3 预设即可）。
+ * - Miuix 与 Material 3 双界面风格均按同一生效范围启用当前选定档位。
  */
 @Composable
 fun resolveActiveGlassEffect(): AppGlassEffect {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return AppGlassEffect.Off
-    if (LocalUiStyle.current != AppUiStyle.Miuix) return AppGlassEffect.Off
     return LocalGlassEffect.current
 }
 

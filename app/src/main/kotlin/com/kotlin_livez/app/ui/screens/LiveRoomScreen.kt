@@ -2062,14 +2062,24 @@ private fun ChatTabContent(
             val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
             val pillShape = adaptiveCapsuleShape()
             if (chatGlassState.isActive) {
+                val pillBaseColor = if (isMiuix) {
+                    MiuixTheme.colorScheme.tertiaryContainer
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                }
+                val pillTextColor = if (isMiuix) {
+                    MiuixTheme.colorScheme.onTertiaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                }
                 // 毛玻璃 / 液态玻璃胶囊：外层承载 appGlassSurface（不提前 clip 以保留液态投影与高光），
-                // 内层裁剪点击涟漪并保持主题高对比文案。
+                // 内层裁剪点击涟漪并保持主题高对比文案（Miuix / Material 3 各自跟随色板）。
                 Box(
                     modifier = Modifier.appGlassSurface(
                         state = chatGlassState,
                         role = AppGlassRole.FloatingPill,
                         shape = pillShape,
-                        baseColor = MiuixTheme.colorScheme.tertiaryContainer,
+                        baseColor = pillBaseColor,
                     ),
                 ) {
                     Box(
@@ -2082,7 +2092,7 @@ private fun ChatTabContent(
                             text = "回到底部",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = MiuixTheme.colorScheme.onTertiaryContainer,
+                            color = pillTextColor,
                         )
                     }
                 }

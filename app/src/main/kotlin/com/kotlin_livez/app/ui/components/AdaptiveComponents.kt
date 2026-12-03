@@ -2,6 +2,7 @@ package com.kotlin_livez.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -121,12 +123,12 @@ private val SubPageTopBarGradientTail = 22.dp
 
 /**
  * 二级页通用脚手架（顶栏 + 内容区）：
- * - Miuix 且 [enableTopBarBlur] 为真：内容区全屏铺底，[AppTopBar] 悬浮叠在顶部并由底层
- *   [SubPageTopBarBackdrop] 提供向底缘平滑消融的渐变过渡（消除生硬直线）：
+ * - Miuix 与 Material 3 双风格在 [enableTopBarBlur] 为真时统一采用叠层布局：内容区全屏铺底，
+ *   [AppTopBar] 悬浮叠在顶部并由底层 [SubPageTopBarBackdrop] 提供向底缘平滑消融的渐变过渡：
  *   - 玻璃关闭：纯竖向主题色渐变过渡，零离屏开销；
- *   - 毛玻璃：Haze 原生渐进模糊 + 柔和竖向渐变过渡；
- *   - 液态玻璃：柔和竖向渐变过渡 + 返回按钮改为液态玻璃悬浮圆形按钮；
- * - Material 3 或显式禁用 [enableTopBarBlur]：保持既有垂直 `Column` 堆叠布局。
+ *   - 毛玻璃：Haze 原生渐进模糊 + 柔和竖向渐变过渡（Android 12+）；
+ *   - 液态玻璃：柔和竖向渐变过渡 + 返回按钮改为液态玻璃悬浮圆形按钮（Android 12+）；
+ * - 显式禁用 [enableTopBarBlur] 时保持既有垂直 `Column` 堆叠布局。
  */
 @Composable
 fun AppPageScaffold(
@@ -137,9 +139,7 @@ fun AppPageScaffold(
     enableTopBarBlur: Boolean = true,
     content: @Composable (topBarPadding: Dp) -> Unit,
 ) {
-    val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
-    val useOverlayTopBar = isMiuix && enableTopBarBlur
-    if (!useOverlayTopBar) {
+    if (!enableTopBarBlur) {
         Column(
             modifier = modifier
                 .fillMaxSize()
@@ -268,10 +268,10 @@ private fun SubPageTopBarBackdrop(
 
 /**
  * 二级页通用顶栏（内置顶部状态栏 inset，调用方页面外层勿重复叠 `.statusBarsPadding()`）：
- * - Miuix：使用 [SmallTopAppBar]（居中标题 + Miuix 图标按钮）；当 [transparentContainer] 为真时
- *   底色透明以透出外层渐变/毛玻璃背景；液态玻璃档位下将返回按钮渲染为不受 `SmallTopAppBar` 裁剪的
- *   悬浮圆形液态玻璃按钮；
- * - Material 3：保持既有左对齐 56dp 顶栏规格（48dp 返回区 + 20sp Medium 标题 + 右侧操作槽）。
+ * - Miuix：使用 [SmallTopAppBar]（居中标题 + Miuix 图标按钮）；
+ * - Material 3：保持左对齐 56dp 顶栏规格（48dp 返回区 + 20sp Medium 标题 + 右侧操作槽）；
+ * - 双风格在 [transparentContainer] 为真时底色透明以透出外层渐变/毛玻璃背景；液态玻璃档位下
+ *   均将返回按钮渲染为不受裁剪的 40dp 液态玻璃悬浮圆形按钮。
  */
 @Composable
 fun AppTopBar(
@@ -282,22 +282,22 @@ fun AppTopBar(
     glassState: AppGlassBackdropState? = null,
     transparentContainer: Boolean = false,
 ) {
-    if (LocalUiStyle.current == AppUiStyle.Miuix) {
-        val glassActive = glassState != null && glassState.isActive
-        val isLiquidBackButton = onBack != null &&
-            glassState != null &&
-            glassState.effect == AppGlassEffect.Liquid &&
-            glassState.liquidBackdrop != null
-        val useTransparentBar = transparentContainer || glassActive
-        val legacyGlassModifier = if (!transparentContainer && glassActive) {
-            Modifier.appGlassSurface(
-                state = glassState,
-                role = AppGlassRole.TopBar,
-            )
-        } else {
-            Modifier
-        }
+    val glassActive = glassState != null && glassState.isActive
+    val isLiquidBackButton = onBack != null &&
+        glassState != null &&
+        glassState.effect == AppGlassEffect.Liquid &&
+        glassState.liquidBackdrop != null
+    val useTransparentBar = transparentContainer || glassActive
+    val legacyGlassModifier = if (!transparentContainer && glassActive) {
+        Modifier.appGlassSurface(
+            state = glassState,
+            role = AppGlassRole.TopBar,
+        )
+    } else {
+        Modifier
+    }
 
+    if (LocalUiStyle.current == AppUiStyle.Miuix) {
         Box(modifier = modifier.fillMaxWidth()) {
             SmallTopAppBar(
                 title = title,
@@ -340,7 +340,6 @@ fun AppTopBar(
                 },
             )
             if (isLiquidBackButton) {
-                val view = LocalView.current
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -349,33 +348,11 @@ fun AppTopBar(
                         .padding(start = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .appGlassSurface(
-                                state = glassState,
-                                role = AppGlassRole.FloatingCircleButton,
-                                shape = CircleShape,
-                            ),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                                .clickable {
-                                    view.performSettingClickHaptic()
-                                    onBack()
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = CustomIcons.Back,
-                                contentDescription = "返回",
-                                tint = MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                    }
+                    LiquidFloatingBackButton(
+                        glassState = glassState,
+                        iconTint = MiuixTheme.colorScheme.onSurface,
+                        onBack = onBack,
+                    )
                 }
             }
         }
@@ -385,24 +362,41 @@ fun AppTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
+            .then(legacyGlassModifier)
+            .background(if (useTransparentBar) Color.Transparent else MaterialTheme.colorScheme.surface)
+            .then(
+                if (useTransparentBar) {
+                    Modifier.pointerInput(Unit) { detectTapGestures { } }
+                } else {
+                    Modifier
+                },
+            )
             .statusBarsPadding()
             .height(56.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clickable(onClick = onBack),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = CustomIcons.Back,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
+            if (isLiquidBackButton) {
+                LiquidFloatingBackButton(
+                    glassState = glassState,
+                    iconTint = MaterialTheme.colorScheme.onSurface,
+                    onBack = onBack,
+                    modifier = Modifier.padding(start = 12.dp, end = 8.dp),
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = CustomIcons.Back,
+                        contentDescription = "返回",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
         }
         Text(
@@ -414,9 +408,54 @@ fun AppTopBar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
-                .padding(start = if (onBack == null) 16.dp else 0.dp, end = 8.dp),
+                .padding(
+                    start = when {
+                        onBack == null -> 16.dp
+                        isLiquidBackButton -> 4.dp
+                        else -> 0.dp
+                    },
+                    end = 8.dp,
+                ),
         )
         actions()
+    }
+}
+
+/** 液态玻璃悬浮圆形返回按钮（Miuix 与 Material 3 共享，外层不提前 clip 以完整呈现投影与镜面高光）。 */
+@Composable
+private fun LiquidFloatingBackButton(
+    glassState: AppGlassBackdropState,
+    iconTint: Color,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val view = LocalView.current
+    Box(
+        modifier = modifier
+            .size(40.dp)
+            .appGlassSurface(
+                state = glassState,
+                role = AppGlassRole.FloatingCircleButton,
+                shape = CircleShape,
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .clickable {
+                    view.performSettingClickHaptic()
+                    onBack()
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = CustomIcons.Back,
+                contentDescription = "返回",
+                tint = iconTint,
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
 }
 

@@ -129,16 +129,14 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                 onChange = { settings.setFloatingBottomBar(it) },
             )
             val glassSupported = Build.VERSION.SDK_INT >= 31
-            val isMiuix = uiStyle == AppSettingsController.kUiStyleMiuix
-            val glassEnabled = glassSupported && isMiuix
             SettingClickRow(
                 title = "玻璃效果",
-                subtitle = when {
-                    !glassSupported -> "玻璃效果仅 Android 12+ 支持"
-                    !isMiuix -> "仅 Miuix 界面风格下可用"
-                    else -> glassEffectLabel(glassEffectMode)
+                subtitle = if (!glassSupported) {
+                    "玻璃效果仅 Android 12+ 支持"
+                } else {
+                    glassEffectLabel(glassEffectMode)
                 },
-                enabled = glassEnabled,
+                enabled = glassSupported,
                 onClick = { showGlassEffectDialog = true },
             )
         }

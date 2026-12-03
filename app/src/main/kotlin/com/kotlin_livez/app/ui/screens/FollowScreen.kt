@@ -219,7 +219,12 @@ fun FollowScreen(
         AppPullToRefresh(
             isRefreshing = updating,
             onRefresh = { effectiveController.refreshAllStatus() },
-            modifier = bodyModifier.fillMaxSize(),
+            // 背景色必须挂在 AppPullToRefresh 外层而非内部 LazyVerticalGrid：
+            // Miuix PullToRefresh 用 Column 依次绘制 RefreshHeader(offset = topOverlayPadding) 与 content()，
+            // 若内部网格带不透明背景，会直接盖住向下偏移的刷新指示器导致下拉约 1/4 屏才勉强露头。
+            modifier = bodyModifier
+                .fillMaxSize()
+                .background(surfaceColor),
             indicatorColor = LiveIndicatorRed,
             contentPadding = PaddingValues(top = topOverlayPadding),
         ) {
@@ -230,9 +235,7 @@ fun FollowScreen(
                 val bottomOverlayPadding = LocalMainBottomOverlayPadding.current
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(spec.columns),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(surfaceColor),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 12.dp,
                         top = 4.dp + topOverlayPadding,
@@ -432,11 +435,13 @@ private fun TagChipBar(
 ) {
     val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     val chipShape = adaptiveCapsuleShape()
-    val unselectedBg = if (isMiuix) {
-        val base = MiuixTheme.colorScheme.surfaceContainer
+    val unselectedBg = run {
+        val base = if (isMiuix) {
+            MiuixTheme.colorScheme.surfaceContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        }
         if (translucentChips) base.copy(alpha = 0.72f) else base
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
     }
     Row(
         modifier = Modifier
