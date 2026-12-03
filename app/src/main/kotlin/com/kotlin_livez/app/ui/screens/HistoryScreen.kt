@@ -43,7 +43,7 @@ import com.kotlin_livez.app.models.History
 import com.kotlin_livez.app.modules.mine.history.HistoryController
 import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.AppConfirmDialog
-import com.kotlin_livez.app.ui.components.AppTopBar
+import com.kotlin_livez.app.ui.components.AppPageScaffold
 import com.kotlin_livez.app.ui.components.EmptyHint
 import com.kotlin_livez.app.ui.components.NetImage
 import com.kotlin_livez.app.ui.components.adaptiveCapsuleShape
@@ -97,37 +97,37 @@ fun HistoryScreen(modifier: Modifier = Modifier) {
     }
 
     val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
-    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        AppTopBar(
-            title = "观看历史",
-            onBack = { Router.back() },
-            actions = {
-                if (isMiuix) {
-                    Text(
-                        text = "清空",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .clip(adaptiveCapsuleShape())
-                            .clickable { showClearDialog = true }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                } else {
-                    Button(
-                        onClick = { showClearDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        modifier = Modifier.padding(end = 12.dp),
-                    ) {
-                        Text(text = "清空", fontSize = 13.sp)
-                    }
+    AppPageScaffold(
+        title = "观看历史",
+        onBack = { Router.back() },
+        modifier = modifier,
+        actions = {
+            if (isMiuix) {
+                Text(
+                    text = "清空",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .clip(adaptiveCapsuleShape())
+                        .clickable { showClearDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            } else {
+                Button(
+                    onClick = { showClearDialog = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(end = 12.dp),
+                ) {
+                    Text(text = "清空", fontSize = 13.sp)
                 }
-            },
-        )
-
+            }
+        },
+    ) { topBarPadding ->
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
+                contentPadding = PaddingValues(top = topBarPadding),
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.surface)
@@ -183,7 +183,10 @@ fun HistoryScreen(modifier: Modifier = Modifier) {
             // 空态：列表为空且已确认无数据（pageEmpty，即「非加载态」）时居中提示
             // （task 10-17；对齐仓库既有空态风格）
             if (list.isEmpty() && pageEmpty) {
-                EmptyHint(text = "暂无观看记录")
+                EmptyHint(
+                    text = "暂无观看记录",
+                    modifier = Modifier.padding(top = topBarPadding),
+                )
             }
         }
     }

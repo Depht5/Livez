@@ -59,9 +59,9 @@ import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.AppInfoDialog
 import com.kotlin_livez.app.ui.components.AppLoadingIndicator
 import com.kotlin_livez.app.ui.components.AppModalBottomSheet
+import com.kotlin_livez.app.ui.components.AppPageScaffold
 import com.kotlin_livez.app.ui.components.AppPrimaryButton
 import com.kotlin_livez.app.ui.components.AppTextField
-import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.QrCodeImage
 import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
@@ -215,25 +215,19 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     }
 
     val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) {
-        AppTopBar(
-            title = "局域网数据同步",
-            onBack = onBack,
-            actions = {
-                TextButton(onClick = { showInfo = true }) { Text(text = "信息") }
-            },
-        )
-
+    AppPageScaffold(
+        title = "局域网数据同步",
+        onBack = onBack,
+        modifier = modifier,
+        actions = {
+            TextButton(onClick = { showInfo = true }) { Text(text = "信息") }
+        },
+    ) { topBarPadding ->
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
+                .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = 12.dp),
+                .padding(top = topBarPadding + 12.dp, bottom = 12.dp),
         ) {
             // 地址输入卡：输入框（尾部扫一扫）+ 连接按钮
             SettingGroupCard {

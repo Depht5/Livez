@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -121,46 +120,8 @@ fun SearchScreen(modifier: Modifier = Modifier) {
 
     // 根背景用 surface（task 10-17-ui-material3-details-and-redesign）：
     // 原 surfaceContainerLow 会在状态栏延伸区露出灰色断层（与顶栏白条不一致）。
-    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding()) {
-        // ===== 顶部：返回按钮 + 胶囊搜索框 + 模式切换 =====
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(top = 4.dp, end = 12.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AppIconButton(onClick = { Router.back() }) {
-                Icon(
-                    imageVector = CustomIcons.Back,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            // 共享胶囊搜索框（task 10-17：与关注页共用一份实现，不再用 56dp 高的 TextField）
-            CompactSearchBar(
-                value = keyword,
-                onValueChange = { keyword = it },
-                placeholder = "输入关键词搜索",
-                modifier = Modifier.weight(1f),
-                keyboardActions = KeyboardActions(onSearch = { doSearch() }),
-            )
-            // 模式切换按钮（对齐现版 modeButton：「直播间」↔「主播」，13sp 主色；
-            // 点击只切控制器状态，不自动重搜——对齐现版行为）
-            Text(
-                text = if (searchMode == 0) "直播间" else "主播",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .padding(start = 4.dp)
-                    .clip(adaptiveCapsuleShape())
-                    .clickable { controller.setSearchMode(if (searchMode == 0) 1 else 0) }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-            )
-        }
-
-        // ===== 站点 Tab + 结果区（由公共组件承载：纯文字 Tab、左右滑动切平台）=====
+    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        // ===== 顶部搜索栏 + 站点 Tab + 结果区（Miuix Android 12+ 顶部整体实时毛玻璃）=====
         SitePagerTabs(
             sites = sites,
             gridStates = gridStates,
@@ -176,6 +137,45 @@ fun SearchScreen(modifier: Modifier = Modifier) {
             // Tab 只加滑动、不换观感：纯文字 + 14sp（公共组件默认是 logo + 16sp）
             showLogo = false,
             siteNameFontSize = 14.sp,
+            blurTopBar = true,
+            tabBarStatusBarsPadding = true,
+            topBarHeader = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, end = 12.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppIconButton(onClick = { Router.back() }) {
+                        Icon(
+                            imageVector = CustomIcons.Back,
+                            contentDescription = "返回",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    // 共享胶囊搜索框（task 10-17：与关注页共用一份实现，不再用 56dp 高的 TextField）
+                    CompactSearchBar(
+                        value = keyword,
+                        onValueChange = { keyword = it },
+                        placeholder = "输入关键词搜索",
+                        modifier = Modifier.weight(1f),
+                        keyboardActions = KeyboardActions(onSearch = { doSearch() }),
+                    )
+                    // 模式切换按钮（对齐现版 modeButton：「直播间」↔「主播」，13sp 主色；
+                    // 点击只切控制器状态，不自动重搜——对齐现版行为）
+                    Text(
+                        text = if (searchMode == 0) "直播间" else "主播",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .clip(adaptiveCapsuleShape())
+                            .clickable { controller.setSearchMode(if (searchMode == 0) 1 else 0) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
+            },
             onRefreshSite = { site -> controller.siteControllers[site.id]?.refreshData() },
             pageContent = { site, gridState ->
                 val listController = controller.siteControllers[site.id]
@@ -247,7 +247,7 @@ fun SearchScreen(modifier: Modifier = Modifier) {
             },
             // 底部手势导航条安全区 + 占满剩余高度（结果网格是本页滚动容器；
             // 与设置页/账号页同款做法）
-            modifier = Modifier.weight(1f).navigationBarsPadding(),
+            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
         )
     }
 }

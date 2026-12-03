@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,8 +56,7 @@ fun HomeScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding(),
+            .background(MaterialTheme.colorScheme.surface),
     ) {
         SitePagerTabs(
             sites = sites,
@@ -68,6 +66,8 @@ fun HomeScreen(
             // 底栏「重按首页 Tab」事件载荷 = 底栏下标（首页 = 0）：
             // 有滚动偏移则回顶、否则刷新选中站点，逻辑在 SitePagerTabs 内
             bottomNavTabIndex = 0,
+            blurTopBar = true,
+            tabBarStatusBarsPadding = true,
             onRefreshSite = { site -> controller.homeListControllers[site.id]?.refreshData() },
             pageContent = { pageSite, gridState ->
                 val listController = controller.homeListControllers[pageSite.id]

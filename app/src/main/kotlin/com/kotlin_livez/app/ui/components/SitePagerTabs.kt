@@ -6,17 +6,22 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -47,6 +52,7 @@ import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -63,6 +69,9 @@ import com.kotlin_livez.app.app.EventBus
 import com.kotlin_livez.app.app.Site
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.LocalUiStyle
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import top.yukonga.miuix.kmp.theme.miuixCapsuleShape
 import kotlin.math.abs
 import kotlin.math.floor
@@ -234,6 +243,7 @@ fun SiteTabRow(
     modifier: Modifier = Modifier,
     showLogo: Boolean = true,
     siteNameFontSize: TextUnit? = null,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
@@ -253,7 +263,7 @@ fun SiteTabRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface),
+            .background(containerColor),
     ) {
         // 标签滚动区占剩余宽度（居中在「可用区」内进行，不含行尾固定槽，
         // 语义对齐 Dart AppBar 的 title 区不包含 actions）
@@ -262,7 +272,7 @@ fun SiteTabRow(
             ScrollableTabRow(
                 selectedTabIndex = selectedIndex,
                 modifier = Modifier.fillMaxWidth(),
-                containerColor = MaterialTheme.colorScheme.surface,
+                containerColor = containerColor,
                 edgePadding = edgePadding,
                 // 指示条宽度随标签内容（对齐 isTabIndicatorFullWidth = false）
                 indicator = { tabPositions ->
@@ -438,6 +448,9 @@ fun SitePagerTabs(
     siteNameFontSize: TextUnit? = null,
     onSiteChanged: ((Int) -> Unit)? = null,
     initialSiteIndex: Int = 0,
+    blurTopBar: Boolean = false,
+    tabBarStatusBarsPadding: Boolean = false,
+    topBarHeader: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val lastIndex = sites.lastIndex.coerceAtLeast(0)
@@ -662,8 +675,9 @@ fun SitePagerTabs(
         val viewportWidthPx = constraints.maxWidth
         // 视口宽度（dp）下发给页内网格：页内不再套第二层 BoxWithConstraints（SubcomposeLayout）
         val viewportWidthDp = maxWidth.value
+        val blurActive = blurTopBar && isMiuixTopBarBlurEnabled()
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        val renderTabRow: @Composable (Color) -> Unit = { tabContainerColor ->
             SiteTabRow(
                 sites = sites,
                 selectedIndex = siteIndex,
@@ -681,14 +695,17 @@ fun SitePagerTabs(
                 onSelect = onSelect,
                 showLogo = showLogo,
                 siteNameFontSize = siteNameFontSize,
+                containerColor = tabContainerColor,
                 trailing = trailing,
             )
+        }
 
+        val renderPagerBody: @Composable (Modifier) -> Unit = { bodyModifier ->
             // 分页区**必须裁剪**：过渡期源页与目标页都用 Modifier.offset 平移出本区域，
             // 而宽屏壳层的内容 Box 是 Row 的最后一个子级（绘制在 NavigationRail 之上，
             // 见 AppNavHost.MainShell），不裁剪时平移出内容区的页面会浮在左侧导航栏上。
             // 网格自身（LazyVerticalGrid）本就裁剪边界，故卡片阴影观感不受影响。
-            Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+            Box(modifier = bodyModifier.fillMaxWidth().clipToBounds()) {
                 HorizontalPager(
                     state = pagerState,
                     // 4 个站点槽位常驻（内容由 activeSiteIds 门控）：切走不销毁，
@@ -747,6 +764,61 @@ fun SitePagerTabs(
                                 }
                             },
                     )
+                }
+            }
+        }
+
+        if (blurActive) {
+            val hazeState = rememberHazeState()
+            val density = LocalDensity.current
+            val statusBarTop = if (tabBarStatusBarsPadding) {
+                WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            } else {
+                0.dp
+            }
+            val estimatedHeaderHeight = if (topBarHeader != null) 56.dp else 0.dp
+            var topBarHeightDp by remember(statusBarTop, topBarHeader != null) {
+                mutableStateOf(statusBarTop + estimatedHeaderHeight + 48.dp)
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                CompositionLocalProvider(LocalTopBarOverlayPadding provides topBarHeightDp) {
+                    renderPagerBody(
+                        Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .hazeSource(state = hazeState),
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .onSizeChanged { size ->
+                            if (size.height > 0) {
+                                val measured = with(density) { size.height.toDp() }
+                                if (measured != topBarHeightDp) topBarHeightDp = measured
+                            }
+                        }
+                        .hazeEffect(state = hazeState, style = miuixTopBarHazeStyle())
+                        .pointerInput(Unit) {
+                            detectTapGestures { }
+                        }
+                        .then(if (tabBarStatusBarsPadding) Modifier.statusBarsPadding() else Modifier),
+                ) {
+                    topBarHeader?.invoke()
+                    renderTabRow(Color.Transparent)
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (tabBarStatusBarsPadding) Modifier.statusBarsPadding() else Modifier),
+            ) {
+                topBarHeader?.invoke()
+                renderTabRow(MaterialTheme.colorScheme.surface)
+                CompositionLocalProvider(LocalTopBarOverlayPadding provides 0.dp) {
+                    renderPagerBody(Modifier.weight(1f))
                 }
             }
         }

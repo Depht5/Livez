@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,6 +40,7 @@ import com.kotlin_livez.app.modules.category.CategoryController
 import com.kotlin_livez.app.modules.category.CategoryListController
 import com.kotlin_livez.app.ui.components.AppLoadingIndicator
 import com.kotlin_livez.app.ui.components.AppPullToRefresh
+import com.kotlin_livez.app.ui.components.LocalTopBarOverlayPadding
 import com.kotlin_livez.app.ui.components.NetImage
 import com.kotlin_livez.app.ui.components.LocalPagerTransitionActive
 import com.kotlin_livez.app.ui.components.SitePagerTabs
@@ -93,8 +93,7 @@ fun CategoryScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding(),
+            .background(MaterialTheme.colorScheme.surface),
     ) {
         SitePagerTabs(
             sites = sites,
@@ -104,6 +103,8 @@ fun CategoryScreen(
             // 底栏「重按分类 Tab」事件载荷 = 底栏下标（分类页 = 2）：
             // 有滚动偏移则回顶、否则刷新选中站点，逻辑在 SitePagerTabs 内
             bottomNavTabIndex = 2,
+            blurTopBar = true,
+            tabBarStatusBarsPadding = true,
             onRefreshSite = { site -> controller.categoryListControllers[site.id]?.refreshData() },
             pageContent = { pageSite, gridState ->
                 val listController = controller.categoryListControllers[pageSite.id]
@@ -292,6 +293,7 @@ private fun CategorySiteGrid(
         }
 
         // 下拉刷新（双界面风格自适应：Miuix 走中文回弹 PullToRefresh，M3 走 PullToRefreshBox）
+        val topOverlayPadding = LocalTopBarOverlayPadding.current
         AppPullToRefresh(
             isRefreshing = refreshing,
             onRefresh = {
@@ -299,6 +301,7 @@ private fun CategorySiteGrid(
                 listController.refreshData()
             },
             modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = topOverlayPadding),
             indicatorColor = MaterialTheme.colorScheme.secondary,
         ) {
             val bottomOverlayPadding = LocalMainBottomOverlayPadding.current
@@ -311,7 +314,7 @@ private fun CategorySiteGrid(
                     // 标题行的上下 8dp 间距也由此表达）
                     contentPadding = PaddingValues(
                         start = 12.dp,
-                        top = 12.dp,
+                        top = 12.dp + topOverlayPadding,
                         end = 12.dp,
                         bottom = 12.dp + bottomOverlayPadding,
                     ),
@@ -370,7 +373,10 @@ private fun CategorySiteGrid(
                 // ===== 三态覆盖层（对应 PageGridView 的 Offstage 覆盖，文案对齐 HomeScreen）=====
                 when {
                     pageError -> {
-                        StatusOverlay(onClick = { listController.refreshData() }) {
+                        StatusOverlay(
+                            onClick = { listController.refreshData() },
+                            modifier = Modifier.padding(top = topOverlayPadding),
+                        ) {
                             Text(
                                 text = errorMsg.trim().ifEmpty { "加载失败" } + "\n点击刷新",
                                 fontSize = 12.sp,
@@ -380,7 +386,10 @@ private fun CategorySiteGrid(
                         }
                     }
                     pageEmpty -> {
-                        StatusOverlay(onClick = { listController.refreshData() }) {
+                        StatusOverlay(
+                            onClick = { listController.refreshData() },
+                            modifier = Modifier.padding(top = topOverlayPadding),
+                        ) {
                             Text(
                                 text = "这里什么都没有\n点击刷新",
                                 fontSize = 12.sp,
@@ -390,7 +399,7 @@ private fun CategorySiteGrid(
                         }
                     }
                     (pageLoading || deferInitialRender) && categories.isEmpty() -> {
-                        LoadingOverlay()
+                        LoadingOverlay(modifier = Modifier.padding(top = topOverlayPadding))
                     }
                 }
             }
@@ -466,9 +475,9 @@ private fun SubCategoryCard(
 
 /** 居中加载圈（secondary，对应原分类蓝）。 */
 @Composable
-private fun LoadingOverlay() {
+private fun LoadingOverlay(modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
         AppLoadingIndicator(color = MaterialTheme.colorScheme.secondary)
@@ -479,10 +488,11 @@ private fun LoadingOverlay() {
 @Composable
 private fun StatusOverlay(
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .clickable(onClick = onClick)
             .padding(12.dp),

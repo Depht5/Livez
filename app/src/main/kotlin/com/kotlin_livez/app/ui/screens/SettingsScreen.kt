@@ -22,8 +22,8 @@ import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.app.modules.settings.other.OtherSettingsController
 import com.kotlin_livez.app.services.MpvOptionsService
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppPageScaffold
 import com.kotlin_livez.app.ui.components.AppSingleChoiceDialog
-import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SettingSectionTitle
@@ -73,21 +73,19 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     // 音频输出驱动对话框（唯一保留的驱动编辑项；vo/hwdec 已由 mpv 档位决定）
     var showAudioOutputDriverDialog by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) {
-        AppTopBar(title = "设置", onBack = { Router.back() })
-
-        // 滚动区（顶栏吸顶不随滚动）；底部导航栏避让 + 收尾边距，
-        // 避免最后一张卡片贴到屏幕底缘被误读为"滑不到底"
+    AppPageScaffold(
+        title = "设置",
+        onBack = { Router.back() },
+        modifier = modifier,
+    ) { topBarPadding ->
+        // 滚动区（Miuix 顶部栏毛玻璃时内容滚入顶栏下方，padding 挂在 verticalScroll 之后）；
+        // 底部导航栏避让 + 收尾边距，避免最后一张卡片贴到屏幕底缘被误读为"滑不到底"
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(bottom = 16.dp),
+                .padding(top = topBarPadding, bottom = 16.dp),
         ) {
         SettingSectionTitle("外观")
         SettingGroupCard {

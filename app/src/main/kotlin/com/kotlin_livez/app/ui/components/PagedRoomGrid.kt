@@ -272,6 +272,7 @@ fun <T> PagedRoomGridCore(
 
         // 下拉刷新（双界面风格自适应：Miuix 走中文回弹 PullToRefresh，M3 走 PullToRefreshBox）：
         // isRefreshing 绑定「控制器加载状态 + 本地自保状态」，刷完自动收起
+        val topOverlayPadding = LocalTopBarOverlayPadding.current
         AppPullToRefresh(
             isRefreshing = refreshing,
             onRefresh = {
@@ -279,6 +280,7 @@ fun <T> PagedRoomGridCore(
                 listController.refreshData()
             },
             modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = topOverlayPadding),
             indicatorColor = indicatorColor,
         ) {
             // ===== 网格常驻 + 三态覆盖层（Phase 2.3 真机回归修正：撤销四态 Crossfade）=====
@@ -301,7 +303,7 @@ fun <T> PagedRoomGridCore(
                     //（替代现版 GridSpacingDecoration 语义；水平 12dp 对齐 Dart edgeInsetsA12）
                     contentPadding = PaddingValues(
                         start = 12.dp,
-                        top = 4.dp,
+                        top = 4.dp + topOverlayPadding,
                         end = 12.dp,
                         bottom = 12.dp + bottomOverlayPadding,
                     ),
@@ -327,7 +329,10 @@ fun <T> PagedRoomGridCore(
 
                 when {
                     // 加载失败：错误信息 + 点击重试
-                    pageError -> StatusOverlay(onClick = { listController.refreshData() }) {
+                    pageError -> StatusOverlay(
+                        onClick = { listController.refreshData() },
+                        modifier = Modifier.padding(top = topOverlayPadding),
+                    ) {
                         Text(
                             text = errorTextBuilder(errorMsg),
                             fontSize = 12.sp,
@@ -337,7 +342,10 @@ fun <T> PagedRoomGridCore(
                     }
 
                     // 空态：文案 + 点击刷新
-                    pageEmpty -> StatusOverlay(onClick = { listController.refreshData() }) {
+                    pageEmpty -> StatusOverlay(
+                        onClick = { listController.refreshData() },
+                        modifier = Modifier.padding(top = topOverlayPadding),
+                    ) {
                         Text(
                             text = emptyText,
                             fontSize = 12.sp,
@@ -350,7 +358,9 @@ fun <T> PagedRoomGridCore(
                     // `deferInitialRender` = 首屏数据在滑动中途返回、被刻意推迟到落位的那一帧，
                     // 这期间同样要显示转圈（否则会露出空网格）。
                     (pageLoading || deferInitialRender) && list.isEmpty() -> Box(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = topOverlayPadding),
                         contentAlignment = Alignment.Center,
                     ) {
                         AppLoadingIndicator(color = indicatorColor)
@@ -360,7 +370,10 @@ fun <T> PagedRoomGridCore(
                     // 避免结果区一片空白。默认参数为 null ⇒ 首页/分类/关注恒不渲染本分支。
                     else -> if (emptyPlaceholderText != null && list.isEmpty()) {
                         // 复用共享空态组件（见 ui-compose.md 条目 31 第 5 点：新页面不要再各写一份）
-                        EmptyHint(text = emptyPlaceholderText)
+                        EmptyHint(
+                            text = emptyPlaceholderText,
+                            modifier = Modifier.padding(top = topOverlayPadding),
+                        )
                     }
                 }
             }
@@ -372,10 +385,11 @@ fun <T> PagedRoomGridCore(
 @Composable
 private fun StatusOverlay(
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .clickable(onClick = onClick)
             .padding(12.dp),

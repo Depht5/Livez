@@ -34,8 +34,8 @@ import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.AppActionDialog
 import com.kotlin_livez.app.ui.components.AppConfirmDialog
 import com.kotlin_livez.app.ui.components.AppModalBottomSheet
+import com.kotlin_livez.app.ui.components.AppPageScaffold
 import com.kotlin_livez.app.ui.components.AppTextField
-import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.theme.AppUiStyle
@@ -96,20 +96,18 @@ fun AccountScreen(modifier: Modifier = Modifier) {
     var showDouyinCookieDialog by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) {
-        AppTopBar(title = "账号管理", onBack = { Router.back() })
-
+    AppPageScaffold(
+        title = "账号管理",
+        onBack = { Router.back() },
+        modifier = modifier,
+    ) { topBarPadding ->
         // 与「我的」页同款圆角分组卡片；一平台一行
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(bottom = 16.dp),
+                .padding(top = topBarPadding, bottom = 16.dp),
         ) {
             SettingGroupCard {
                 SettingClickRow(

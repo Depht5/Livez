@@ -27,7 +27,7 @@ import com.kotlin_livez.app.modules.mine.account.douyu.DouyuQRLoginController
 import com.kotlin_livez.app.modules.mine.account.douyu.DouyuQRStatus
 import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.AppLoadingIndicator
-import com.kotlin_livez.app.ui.components.AppTopBar
+import com.kotlin_livez.app.ui.components.AppPageScaffold
 import com.kotlin_livez.app.ui.components.QrCodeImage
 
 /**
@@ -58,18 +58,16 @@ fun DouyuQRLoginScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         onDispose { controller.close() }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) {
-        AppTopBar(title = "斗鱼账号登录", onBack = { Router.back() })
-
+    AppPageScaffold(
+        title = "斗鱼账号登录",
+        onBack = { Router.back() },
+        modifier = modifier,
+    ) { topBarPadding ->
         // 状态区：占满剩余高度并垂直居中
         Box(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+                .fillMaxSize()
+                .padding(top = topBarPadding)
                 .navigationBarsPadding(),
             contentAlignment = Alignment.Center,
         ) {

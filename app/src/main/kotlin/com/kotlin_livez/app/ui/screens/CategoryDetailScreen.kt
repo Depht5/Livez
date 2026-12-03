@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
 import com.kotlin_livez.app.app.Sites
 import com.kotlin_livez.app.modules.category.detail.CategoryDetailController
 import com.kotlin_livez.app.ui.Router
-import com.kotlin_livez.app.ui.components.AppTopBar
+import com.kotlin_livez.app.ui.components.AppPageScaffold
 import com.kotlin_livez.app.ui.components.PagedRoomGrid
 import com.kotlin_livez.core.model.LiveSubCategory
 
@@ -71,8 +71,11 @@ fun CategoryDetailScreen(
         onDispose { controller.dispose() }
     }
 
-    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        AppTopBar(title = categoryName.ifEmpty { "分类详情" }, onBack = onBack)
+    AppPageScaffold(
+        title = categoryName.ifEmpty { "分类详情" },
+        onBack = onBack,
+        modifier = modifier,
+    ) {
         PagedRoomGrid(
             listController = controller,
             gridState = remember { LazyGridState() },
@@ -86,7 +89,7 @@ fun CategoryDetailScreen(
             emptyText = "暂无内容\n点击刷新",
             siteId = site.id,
             // 底部手势导航条安全区（结果网格即本页滚动容器；与设置页/账号页同款做法）
-            modifier = Modifier.weight(1f).navigationBarsPadding(),
+            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
         )
     }
 }

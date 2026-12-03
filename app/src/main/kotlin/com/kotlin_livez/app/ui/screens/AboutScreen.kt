@@ -39,7 +39,7 @@ import com.kotlin_livez.app.services.UpdateService
 import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.AppConfirmDialog
 import com.kotlin_livez.app.ui.components.AppModalBottomSheet
-import com.kotlin_livez.app.ui.components.AppTopBar
+import com.kotlin_livez.app.ui.components.AppPageScaffold
 import com.kotlin_livez.app.ui.components.SettingActionRow
 import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
@@ -107,19 +107,16 @@ fun AboutScreen(onBack: () -> Unit = { Router.back() }) {
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) {
-        AppTopBar(title = "关于", onBack = onBack)
-
+    AppPageScaffold(
+        title = "关于",
+        onBack = onBack,
+    ) { topBarPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(bottom = 16.dp),
+                .padding(top = topBarPadding, bottom = 16.dp),
         ) {
             // 按需求去掉「当前版本」分组小标题（task 10-22-mine-header-dialog-spacing）：
             // 版本卡片直接跟在顶栏下面，补 8dp 间距代替原小标题自带的 14dp 上边距。

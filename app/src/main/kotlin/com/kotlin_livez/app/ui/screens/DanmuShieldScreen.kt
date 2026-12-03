@@ -54,9 +54,9 @@ import com.kotlin_livez.app.app.controller.AppSettingsController
 import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.AppConfirmDialog
+import com.kotlin_livez.app.ui.components.AppPageScaffold
 import com.kotlin_livez.app.ui.components.AppPrimaryButton
 import com.kotlin_livez.app.ui.components.AppTextField
-import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SettingSectionTitle
 import com.kotlin_livez.app.ui.components.SettingSwitchRow
@@ -136,23 +136,21 @@ fun DanmuShieldScreen(
         }
     }
 
-    Column(
+    AppPageScaffold(
+        title = "弹幕屏蔽管理",
+        onBack = onBack,
         modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
             // 拦截全部触摸穿透：当本页作为直播间上层全屏覆盖页展示时，底层播放器保持存活，
             // 此处阻断点击/滑动手势落到下层播放控制或手势区（不影响页内子控件交互与滚动）。
             .pointerInput(Unit) {},
-    ) {
-        AppTopBar(title = "弹幕屏蔽管理", onBack = onBack)
-
+    ) { topBarPadding ->
         // 滚动内容区：合并底部导航栏与软键盘 inset，避免弹出输入法时底部叠加双倍留白
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                .padding(bottom = 16.dp),
+                .padding(top = topBarPadding, bottom = 16.dp),
         ) {
             // ===== 屏蔽开关 =====
             SettingSectionTitle("屏蔽开关")

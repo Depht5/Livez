@@ -46,8 +46,8 @@ import com.kotlin_livez.app.services.SyncService
 import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.AppActionDialog
 import com.kotlin_livez.app.ui.components.AppLoadingIndicator
+import com.kotlin_livez.app.ui.components.AppPageScaffold
 import com.kotlin_livez.app.ui.components.AppPrimaryButton
-import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SyncDeviceRow
 import com.kotlin_livez.app.ui.components.SyncProgressDialogUi
@@ -148,13 +148,11 @@ fun SyncDeviceScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) {
-        AppTopBar(title = "同步", onBack = onBack)
-
+    AppPageScaffold(
+        title = "同步",
+        onBack = onBack,
+        modifier = modifier,
+    ) { topBarPadding ->
         val currentInfo = info
         val currentController = controller
         when {
@@ -162,6 +160,7 @@ fun SyncDeviceScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .padding(top = topBarPadding)
                         .padding(24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -184,10 +183,9 @@ fun SyncDeviceScreen(
             else -> {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
+                        .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(vertical = 12.dp),
+                        .padding(top = topBarPadding + 12.dp, bottom = 12.dp),
                 ) {
                     // 设备信息卡（与接收端连接提示卡共用 SyncDeviceRow 样式）
                     SettingGroupCard {

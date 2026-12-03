@@ -1,16 +1,21 @@
 package com.kotlin_livez.app.ui.components
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,11 +33,20 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -41,7 +55,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
 import com.kotlin_livez.app.ui.theme.LocalUiStyle
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
@@ -49,6 +70,7 @@ import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator as MiuixInfinitePro
 import top.yukonga.miuix.kmp.basic.PullToRefresh as MiuixPullToRefresh
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
+import top.yukonga.miuix.kmp.basic.TopAppBarDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.miuixCapsuleShape
 import top.yukonga.miuix.kmp.theme.miuixShape
@@ -85,8 +107,110 @@ fun adaptiveCapsuleShape(): Shape = if (LocalUiStyle.current == AppUiStyle.Miuix
 }
 
 /**
+ * 顶部毛玻璃覆盖栏对下方滚动内容的顶部避让高度：
+ * 仅在 Miuix 风格且启用实时顶部毛玻璃（Android 12+）时由顶部栏容器下发实测栏高（含状态栏 inset），
+ * Material 3 或非毛玻璃页面保持默认 `0.dp`。
+ */
+val LocalTopBarOverlayPadding = compositionLocalOf { 0.dp }
+
+/** 当前环境是否启用 Miuix 顶部栏实时毛玻璃（Miuix 风格且 Android 12+ 支持 RenderEffect）。 */
+@Composable
+fun isMiuixTopBarBlurEnabled(): Boolean =
+    LocalUiStyle.current == AppUiStyle.Miuix && Build.VERSION.SDK_INT >= 31
+
+/** Miuix 顶部 Tab 栏与子页标题栏共用的实时毛玻璃样式（基于页面 surface，深浅/纯黑/动态取色自适应）。 */
+@Composable
+fun miuixTopBarHazeStyle(): HazeStyle {
+    val surface = MiuixTheme.colorScheme.surface
+    val isDark = LocalAppDarkTheme.current
+    return HazeStyle(
+        backgroundColor = surface,
+        tint = HazeTint(surface.copy(alpha = if (isDark) 0.62f else 0.72f)),
+        blurRadius = 25.dp,
+        noiseFactor = 0f,
+    )
+}
+
+/**
+ * 二级页通用脚手架（顶栏 + 内容区）：
+ * - Miuix（Android 12+）且 [enableTopBarBlur] 为真：内容区全屏铺底并作为 `hazeSource`，
+ *   [AppTopBar] 悬浮叠在顶部并施加实时毛玻璃，同时通过参数与 [LocalTopBarOverlayPadding]
+ *   下发实测顶栏高度（含状态栏 inset），供列表 `contentPadding` / 滚动列顶部留白与下拉刷新使用；
+ * - Material 3 / Android 12 以下 / 显式关闭毛玻璃：保持既有垂直 `Column` 堆叠布局，零额外开销。
+ */
+@Composable
+fun AppPageScaffold(
+    title: String,
+    modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+    enableTopBarBlur: Boolean = true,
+    content: @Composable (topBarPadding: Dp) -> Unit,
+) {
+    val blurActive = enableTopBarBlur && isMiuixTopBarBlurEnabled()
+    if (!blurActive) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface),
+        ) {
+            AppTopBar(title = title, onBack = onBack, actions = actions)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                CompositionLocalProvider(LocalTopBarOverlayPadding provides 0.dp) {
+                    content(0.dp)
+                }
+            }
+        }
+        return
+    }
+
+    val hazeState = rememberHazeState()
+    val density = LocalDensity.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // SmallTopAppBar 固定内容高 56dp + 状态栏 inset，首帧即精确对齐，再经 onSizeChanged 兜底校准
+    var topBarHeightDp by remember(statusBarTop) {
+        mutableStateOf(statusBarTop + TopAppBarDefaults.CollapsedHeight)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+                .hazeSource(state = hazeState),
+        ) {
+            CompositionLocalProvider(LocalTopBarOverlayPadding provides topBarHeightDp) {
+                content(topBarHeightDp)
+            }
+        }
+        AppTopBar(
+            title = title,
+            onBack = onBack,
+            actions = actions,
+            hazeState = hazeState,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { size ->
+                    if (size.height > 0) {
+                        val measured = with(density) { size.height.toDp() }
+                        if (measured != topBarHeightDp) topBarHeightDp = measured
+                    }
+                },
+        )
+    }
+}
+
+/**
  * 二级页通用顶栏（内置顶部状态栏 inset，调用方页面外层勿重复叠 `.statusBarsPadding()`）：
- * - Miuix：使用 [SmallTopAppBar]（居中标题 + Miuix 图标按钮）；
+ * - Miuix：使用 [SmallTopAppBar]（居中标题 + Miuix 图标按钮），传入 [hazeState] 时叠加实时毛玻璃；
  * - Material 3：保持既有左对齐 56dp 顶栏规格（48dp 返回区 + 20sp Medium 标题 + 右侧操作槽）。
  */
 @Composable
@@ -95,12 +219,21 @@ fun AppTopBar(
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
+    hazeState: HazeState? = null,
 ) {
     if (LocalUiStyle.current == AppUiStyle.Miuix) {
+        val blurActive = hazeState != null && Build.VERSION.SDK_INT >= 31
+        val topBarModifier = if (blurActive) {
+            modifier
+                .fillMaxWidth()
+                .hazeEffect(state = hazeState, style = miuixTopBarHazeStyle())
+        } else {
+            modifier
+        }
         SmallTopAppBar(
             title = title,
-            modifier = modifier,
-            color = MiuixTheme.colorScheme.surface,
+            modifier = topBarModifier,
+            color = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface,
             titleColor = MiuixTheme.colorScheme.onSurface,
             defaultWindowInsetsPadding = false,
             navigationIcon = {
@@ -324,6 +457,8 @@ fun AppTextField(
 /**
  * 下拉刷新容器：
  * - Miuix：使用 [MiuixPullToRefresh] + 中文刷新文案（带弹性阻尼与顶部回弹）；
+ *   指示器颜色将半透明 `onSurfaceVariantSummary` 预合成到 `surface` 得到不透明色，
+ *   消除 Miuix 0.8.8 `drawThresholdIndicator` 四段 `StrokeCap.Round` 交界处的双倍叠色加深痕迹；
  * - Material 3：使用 [PullToRefreshBox] + [PullToRefreshDefaults.Indicator]。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -332,15 +467,23 @@ fun AppPullToRefresh(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
     indicatorColor: Color = MaterialTheme.colorScheme.secondary,
     content: @Composable () -> Unit,
 ) {
     if (LocalUiStyle.current == AppUiStyle.Miuix) {
+        // 关键修复：Miuix 0.8.8 的 onSurfaceVariantSummary 带透明度（浅色 0x99 / 深色 0x80），
+        // 而 drawThresholdIndicator 以 2 段 drawArc + 2 段 drawLine（均带 StrokeCap.Round）绘制拉伸椭圆，
+        // 半透明色会在四个连接点处因圆帽重叠发生双倍 Alpha 混合导致颜色加深。
+        // 预合成到页面 surface 得到 alpha=1f 的等效不透明色后，观感一致且交界处零叠色。
+        val resolvedIndicatorColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            .compositeOver(MiuixTheme.colorScheme.surface)
         MiuixPullToRefresh(
             isRefreshing = isRefreshing,
             onRefresh = onRefresh,
             modifier = modifier,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            contentPadding = contentPadding,
+            color = resolvedIndicatorColor,
             refreshTexts = MiuixRefreshTexts,
             content = content,
         )
@@ -356,7 +499,9 @@ fun AppPullToRefresh(
             PullToRefreshDefaults.Indicator(
                 isRefreshing = isRefreshing,
                 state = pullState,
-                modifier = Modifier.align(Alignment.TopCenter),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = contentPadding.calculateTopPadding()),
                 color = indicatorColor,
             )
         },

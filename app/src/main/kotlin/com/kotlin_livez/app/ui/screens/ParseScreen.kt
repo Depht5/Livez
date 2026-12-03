@@ -43,9 +43,9 @@ import com.kotlin_livez.app.app.Site
 import com.kotlin_livez.app.modules.mine.parse.ParseController
 import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.AppActionDialog
+import com.kotlin_livez.app.ui.components.AppPageScaffold
 import com.kotlin_livez.app.ui.components.AppPrimaryButton
 import com.kotlin_livez.app.ui.components.AppSecondaryButton
-import com.kotlin_livez.app.ui.components.AppTopBar
 import com.kotlin_livez.app.ui.components.adaptiveShape
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.LocalUiStyle
@@ -127,19 +127,17 @@ fun ParseScreen(modifier: Modifier = Modifier) {
     }
 
     val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) {
-        AppTopBar(title = "解析链接", onBack = { Router.back() })
-
+    AppPageScaffold(
+        title = "解析链接",
+        onBack = { Router.back() },
+        modifier = modifier,
+    ) { topBarPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp),
+                .padding(start = 16.dp, top = topBarPadding, end = 16.dp),
         ) {
             Spacer(Modifier.height(8.dp))
 
