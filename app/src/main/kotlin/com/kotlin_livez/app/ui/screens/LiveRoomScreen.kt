@@ -1747,54 +1747,52 @@ fun LiveRoomScreen(
         )
     }
 
-    // 聊天区长按消息可拉动底部菜单（竖屏与宽屏均从屏幕下方弹出）
-    selectedChatMessage?.let { targetMsg ->
-        ChatMessageActionSheet(
-            message = targetMsg,
-            onShieldContent = {
-                selectedChatMessage = null
-                val settings = ServiceContainer.appSettings
-                val keyword = controller.normalizeShieldKeyword(targetMsg.message)
-                if (keyword.isEmpty()) {
-                    Router.toast("弹幕内容为空")
-                } else {
-                    settings.addShieldList(keyword)
-                    if (!settings.danmuShieldEnable.value) {
-                        settings.setDanmuShieldEnable(true)
-                    }
-                    if (!settings.danmuKeywordShieldEnable.value) {
-                        settings.setDanmuKeywordShieldEnable(true)
-                    }
-                    controller.pruneShieldedMessages()
-                    Router.toast("已屏蔽该弹幕内容")
+    // 聊天区长按消息可拉动底部菜单（竖屏与宽屏均从屏幕下方弹出；常驻挂载以保留 Miuix 弹性退场动画）
+    ChatMessageActionSheet(
+        message = selectedChatMessage,
+        onShieldContent = { targetMsg ->
+            selectedChatMessage = null
+            val settings = ServiceContainer.appSettings
+            val keyword = controller.normalizeShieldKeyword(targetMsg.message)
+            if (keyword.isEmpty()) {
+                Router.toast("弹幕内容为空")
+            } else {
+                settings.addShieldList(keyword)
+                if (!settings.danmuShieldEnable.value) {
+                    settings.setDanmuShieldEnable(true)
                 }
-            },
-            onShieldUser = {
-                selectedChatMessage = null
-                val settings = ServiceContainer.appSettings
-                val userName = targetMsg.userName.trim()
-                if (userName.isEmpty() || userName == "LiveSysMessage") {
-                    Router.toast("无法屏蔽该用户")
-                } else {
-                    val currentSiteId = rxSite?.id ?: siteId
-                    settings.addUserShieldList(userName, siteId = currentSiteId)
-                    if (!settings.danmuShieldEnable.value) {
-                        settings.setDanmuShieldEnable(true)
-                    }
-                    if (!settings.danmuUserShieldEnable.value) {
-                        settings.setDanmuUserShieldEnable(true)
-                    }
-                    controller.pruneShieldedMessages()
-                    Router.toast("已屏蔽用户：$userName")
+                if (!settings.danmuKeywordShieldEnable.value) {
+                    settings.setDanmuKeywordShieldEnable(true)
                 }
-            },
-            onCopyMessage = {
-                selectedChatMessage = null
-                copyToClipboard(targetMsg.message, "已复制弹幕")
-            },
-            onDismiss = { selectedChatMessage = null },
-        )
-    }
+                controller.pruneShieldedMessages()
+                Router.toast("已屏蔽该弹幕内容")
+            }
+        },
+        onShieldUser = { targetMsg ->
+            selectedChatMessage = null
+            val settings = ServiceContainer.appSettings
+            val userName = targetMsg.userName.trim()
+            if (userName.isEmpty() || userName == "LiveSysMessage") {
+                Router.toast("无法屏蔽该用户")
+            } else {
+                val currentSiteId = rxSite?.id ?: siteId
+                settings.addUserShieldList(userName, siteId = currentSiteId)
+                if (!settings.danmuShieldEnable.value) {
+                    settings.setDanmuShieldEnable(true)
+                }
+                if (!settings.danmuUserShieldEnable.value) {
+                    settings.setDanmuUserShieldEnable(true)
+                }
+                controller.pruneShieldedMessages()
+                Router.toast("已屏蔽用户：$userName")
+            }
+        },
+        onCopyMessage = { targetMsg ->
+            selectedChatMessage = null
+            copyToClipboard(targetMsg.message, "已复制弹幕")
+        },
+        onDismiss = { selectedChatMessage = null },
+    )
 }
 
 /**
@@ -2055,7 +2053,7 @@ private fun ChatTabContent(
                 shadowElevation = 4.dp,
             ) {
                 Text(
-                    text = "↓ 回到底部",
+                    text = "回到底部",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier

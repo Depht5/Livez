@@ -65,11 +65,14 @@ import com.kotlin_livez.app.modules.live_room.LiveRoomController
 import com.kotlin_livez.app.player.PlayerEngine
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
+import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
 import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import com.kotlin_livez.core.model.LiveMessage
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.basic.SliderDefaults as MiuixSliderDefaults
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
+import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.miuixShape
 import com.kotlin_livez.core.model.LiveMessageType
 import kotlinx.coroutines.delay
@@ -240,35 +243,151 @@ fun PlayInfoDialog(
 
 /**
  * 聊天区消息长按弹出的可拉动底部菜单：
- * - 顶部预览卡片显示「用户名：弹幕内容」（SC 保留「【醒目】」前缀）；
- * - 下方列出三个操作项：「屏蔽该弹幕内容」「屏蔽该用户」「复制弹幕」。
+ * - 常驻挂载，由 [message] 是否非空驱动 `AppModalBottomSheet(show = ...)` 保留 Miuix 弹性进出场动画；
+ * - Miuix 风格：使用居中标题「弹幕操作」，复用 WindowBottomSheet 内置左右 24dp 边距，
+ *   以 G2 16dp 圆角柔和分层卡片呈现「发送者 + 弹幕正文」预览与三项操作，底部配全宽「取消」按钮；
+ * - Material 3 风格：维持既有紧凑双卡片布局。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatMessageActionSheet(
-    message: LiveMessage,
-    onShieldContent: () -> Unit,
-    onShieldUser: () -> Unit,
-    onCopyMessage: () -> Unit,
+    message: LiveMessage?,
+    onShieldContent: (LiveMessage) -> Unit,
+    onShieldUser: (LiveMessage) -> Unit,
+    onCopyMessage: (LiveMessage) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val view = LocalView.current
     val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
-    val cardShape = if (isMiuix) miuixShape(14.dp) else RoundedCornerShape(12.dp)
+    val isDark = LocalAppDarkTheme.current
+    var lastMessage by remember { mutableStateOf<LiveMessage?>(null) }
+    if (message != null) {
+        lastMessage = message
+    }
+    val displayMessage = message ?: lastMessage
+
     AppModalBottomSheet(
-        show = true,
+        show = message != null,
         onDismiss = onDismiss,
+        title = if (isMiuix) "弹幕操作" else null,
     ) {
+        val target = displayMessage ?: return@AppModalBottomSheet
+        val userPrefix = if (target.type == LiveMessageType.superChat) {
+            "【醒目】${target.userName}"
+        } else {
+            target.userName
+        }
+
+        if (isMiuix) {
+            // WindowBottomSheet 自带左右 24dp insideMargin，此处不再叠加水平外边距；
+            // 容器色相对弹窗底色 background（浅色白 / 深色 #242424）做清晰分层。
+            val cardShape = miuixShape(16.dp)
+            val cardBg = if (isDark) {
+                MiuixTheme.colorScheme.surfaceContainerHighest
+            } else {
+                MiuixTheme.colorScheme.surface
+            }
+            val dividerColor = MiuixTheme.colorScheme.dividerLine
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+            ) {
+                // 弹幕预览卡片：发送者与正文上下分层，便于阅读
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(cardShape)
+                        .background(cardBg)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    if (userPrefix.isNotBlank()) {
+                        Text(
+                            text = userPrefix,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+                    Text(
+                        text = target.message,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        color = MiuixTheme.colorScheme.onSurface,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // 操作分组卡片
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(cardShape)
+                        .background(cardBg),
+                ) {
+                    ChatMessageActionItem(
+                        label = "屏蔽该弹幕内容",
+                        isMiuix = true,
+                        onClick = {
+                            view.performSettingClickHaptic()
+                            onShieldContent(target)
+                        },
+                    )
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = dividerColor,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    ChatMessageActionItem(
+                        label = "屏蔽该用户",
+                        isMiuix = true,
+                        onClick = {
+                            view.performSettingClickHaptic()
+                            onShieldUser(target)
+                        },
+                    )
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = dividerColor,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    ChatMessageActionItem(
+                        label = "复制弹幕",
+                        isMiuix = true,
+                        onClick = {
+                            view.performSettingClickHaptic()
+                            onCopyMessage(target)
+                        },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                MiuixTextButton(
+                    text = "取消",
+                    onClick = {
+                        view.performSettingClickHaptic()
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            return@AppModalBottomSheet
+        }
+
+        val cardShape = RoundedCornerShape(12.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
         ) {
-            val userPrefix = if (message.type == LiveMessageType.superChat) {
-                "【醒目】${message.userName}"
-            } else {
-                message.userName
-            }
             val headerText = buildAnnotatedString {
                 if (userPrefix.isNotBlank()) {
                     withStyle(
@@ -281,7 +400,7 @@ fun ChatMessageActionSheet(
                     }
                 }
                 withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurface)) {
-                    append(message.message)
+                    append(target.message)
                 }
             }
             Box(
@@ -309,9 +428,10 @@ fun ChatMessageActionSheet(
             ) {
                 ChatMessageActionItem(
                     label = "屏蔽该弹幕内容",
+                    isMiuix = false,
                     onClick = {
                         view.performSettingClickHaptic()
-                        onShieldContent()
+                        onShieldContent(target)
                     },
                 )
                 HorizontalDivider(
@@ -321,9 +441,10 @@ fun ChatMessageActionSheet(
                 )
                 ChatMessageActionItem(
                     label = "屏蔽该用户",
+                    isMiuix = false,
                     onClick = {
                         view.performSettingClickHaptic()
-                        onShieldUser()
+                        onShieldUser(target)
                     },
                 )
                 HorizontalDivider(
@@ -333,9 +454,10 @@ fun ChatMessageActionSheet(
                 )
                 ChatMessageActionItem(
                     label = "复制弹幕",
+                    isMiuix = false,
                     onClick = {
                         view.performSettingClickHaptic()
-                        onCopyMessage()
+                        onCopyMessage(target)
                     },
                 )
             }
@@ -346,12 +468,14 @@ fun ChatMessageActionSheet(
 @Composable
 private fun ChatMessageActionItem(
     label: String,
+    isMiuix: Boolean,
     onClick: () -> Unit,
 ) {
     Text(
         text = label,
         fontSize = 15.sp,
-        color = MaterialTheme.colorScheme.onSurface,
+        fontWeight = if (isMiuix) FontWeight.Medium else FontWeight.Normal,
+        color = if (isMiuix) MiuixTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)

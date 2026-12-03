@@ -25,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -338,14 +339,21 @@ fun AppPrimaryButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     if (LocalUiStyle.current == AppUiStyle.Miuix) {
+        val colors = MiuixButtonDefaults.buttonColorsPrimary()
+        // Miuix Button 的 Surface 只提供 Miuix 自有的 LocalContentColor，
+        // 需同步桥接到 Material 3 的 LocalContentColor，否则内部 Material3 Text 会退回黑色前景。
+        val contentColor = if (enabled) colors.contentColor else colors.disabledContentColor
         MiuixButton(
             onClick = onClick,
             modifier = modifier,
             enabled = enabled,
-            colors = MiuixButtonDefaults.buttonColorsPrimary(),
+            colors = colors,
             insideMargin = contentPadding ?: PaddingValues(horizontal = 16.dp, vertical = 11.dp),
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
+                content()
+            }
+        }
         return
     }
     if (contentPadding != null) {
@@ -376,14 +384,19 @@ fun AppSecondaryButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     if (LocalUiStyle.current == AppUiStyle.Miuix) {
+        val colors = MiuixButtonDefaults.buttonColors()
+        val contentColor = if (enabled) colors.contentColor else colors.disabledContentColor
         MiuixButton(
             onClick = onClick,
             modifier = modifier,
             enabled = enabled,
-            colors = MiuixButtonDefaults.buttonColors(),
+            colors = colors,
             insideMargin = contentPadding ?: PaddingValues(horizontal = 16.dp, vertical = 11.dp),
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
+                content()
+            }
+        }
         return
     }
     if (contentPadding != null) {
