@@ -1,7 +1,6 @@
 package com.kotlin_livez.app.ui.nav
 
 import android.net.Uri
-import android.os.Build
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
@@ -16,10 +15,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,12 +62,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.shadow.Shadow as ComposeDropShadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,7 +89,13 @@ import com.kotlin_livez.app.modules.follow_user.FollowUserController
 import com.kotlin_livez.app.modules.home.HomeController
 import com.kotlin_livez.app.services.SyncService
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppGlassBackdropState
+import com.kotlin_livez.app.ui.components.AppGlassRole
+import com.kotlin_livez.app.ui.components.appGlassSource
+import com.kotlin_livez.app.ui.components.appGlassSurface
 import com.kotlin_livez.app.ui.components.performNavTabHaptic
+import com.kotlin_livez.app.ui.components.rememberAppGlassBackdropState
+import com.kotlin_livez.app.ui.components.resolveActiveGlassEffect
 import com.kotlin_livez.app.ui.useWideLayout
 import com.kotlin_livez.app.ui.screens.AccountScreen
 import com.kotlin_livez.app.ui.screens.AboutScreen
@@ -104,17 +114,12 @@ import com.kotlin_livez.app.ui.screens.QRLoginScreen
 import com.kotlin_livez.app.ui.screens.SearchScreen
 import com.kotlin_livez.app.ui.screens.SettingsScreen
 import com.kotlin_livez.app.ui.screens.SyncDeviceScreen
+import com.kotlin_livez.app.ui.theme.AppGlassEffect
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
 import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
 import com.kotlin_livez.app.ui.theme.LocalUiStyle
 import com.kotlin_livez.app.ui.screens.WebLoginScreen
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.miuixCapsuleShape
 
@@ -423,12 +428,10 @@ private fun MainShell(shell: ShellState) {
     // 则跨旋转存活，语义对齐 Dart 的 IndexedStack（pages 由控制器持有、旋转不丢）。
     val tabStateHolder = rememberSaveableStateHolder()
 
-    // 悬浮底栏与毛玻璃开关（设置 → 外观；仅竖屏底栏生效，横屏侧栏不受影响）
+    // 悬浮底栏开关（设置 → 外观；仅竖屏底栏生效，横屏侧栏不受影响）
     val floatingBottomBar by ServiceContainer.appSettings.floatingBottomBar
         .collectAsStateWithLifecycle()
-    val bottomBarBlur by ServiceContainer.appSettings.bottomBarBlur
-        .collectAsStateWithLifecycle()
-    val uiStyle = LocalUiStyle.current
+    val activeGlass = resolveActiveGlassEffect()
 
     // 选中/重按的唯一入口（宽/窄两分支共用，避免映射逻辑写两遍）：
     // 对齐 Dart indexed_controller.setIndex —— 仅重复点击当前 Tab 才发射事件，
@@ -477,17 +480,17 @@ private fun MainShell(shell: ShellState) {
         } else {
             0.dp
         }
-        val blurActive = uiStyle == AppUiStyle.Miuix &&
-            floatingBottomBar &&
-            bottomBarBlur &&
-            Build.VERSION.SDK_INT >= 31
-        val hazeState = rememberHazeState()
+        val bottomBarGlassEffect = if (floatingBottomBar) activeGlass else AppGlassEffect.Off
+        val bottomGlassState = rememberAppGlassBackdropState(
+            backgroundColor = MaterialTheme.colorScheme.surface,
+            effect = bottomBarGlassEffect,
+        )
         Box(modifier = Modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalMainBottomOverlayPadding provides overlayBottomPadding) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (blurActive) Modifier.hazeSource(state = hazeState) else Modifier)
+                        .appGlassSource(bottomGlassState)
                         .padding(bottom = contentBottomPadding),
                 ) {
                     MainTabContent(currentIndex, shell, tabStateHolder)
@@ -498,8 +501,7 @@ private fun MainShell(shell: ShellState) {
                 onSelect = onSelectTab,
                 floating = floatingBottomBar,
                 bottomInset = bottomInset,
-                blurActive = blurActive,
-                hazeState = hazeState,
+                glassState = bottomGlassState,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -686,8 +688,7 @@ private fun MainBottomBar(
     onSelect: (Int) -> Unit,
     floating: Boolean,
     bottomInset: Dp,
-    blurActive: Boolean,
-    hazeState: HazeState,
+    glassState: AppGlassBackdropState,
     modifier: Modifier = Modifier,
 ) {
     val titles = listOf("首页", "关注", "分类", "我的")
@@ -699,6 +700,9 @@ private fun MainBottomBar(
     )
     val isDark = LocalAppDarkTheme.current
     val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+    val glassActive = floating && glassState.isActive
+    val isFrosted = floating && glassState.effect == AppGlassEffect.Frosted
+    val isLiquid = floating && glassState.effect == AppGlassEffect.Liquid
     val capsuleShape = if (isMiuix) miuixCapsuleShape() else CircleShape
     val barShape = if (floating) capsuleShape else RectangleShape
     val animatedIndex by animateFloatAsState(
@@ -733,25 +737,28 @@ private fun MainBottomBar(
         isDark -> MaterialTheme.colorScheme.surfaceContainerHigh
         else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
-    val containerColor = if (blurActive) Color.Transparent else opaqueContainerColor
-    val border = if (floating) {
+    // 悬浮底栏纯色态由 Surface 画描边；毛玻璃态由内层 0.5dp 细描边 + 外层 dropShadow 勾勒；液态玻璃态由光学高光勾勒
+    val border = if (floating && !glassActive) {
         val borderColor = when {
-            blurActive && isDark -> Color.White.copy(alpha = 0.14f)
-            blurActive -> Color.Black.copy(alpha = 0.08f)
             isMiuix -> MiuixTheme.colorScheme.dividerLine.copy(alpha = if (isDark) 0.75f else 0.85f)
             else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.6f else 0.5f)
         }
         BorderStroke(
-            width = if (isDark || blurActive) 1.dp else 0.5.dp,
+            width = if (isDark) 1.dp else 0.5.dp,
             color = borderColor,
         )
     } else {
         null
     }
-    val pillColor = if (isMiuix) {
+    val basePillColor = if (isMiuix) {
         MiuixTheme.colorScheme.tertiaryContainer
     } else {
         MaterialTheme.colorScheme.secondaryContainer
+    }
+    val pillColor = if (isLiquid) {
+        basePillColor.copy(alpha = if (isDark) 0.58f else 0.66f)
+    } else {
+        basePillColor
     }
     val selectedTint = if (isMiuix) {
         MiuixTheme.colorScheme.onTertiaryContainer
@@ -764,127 +771,163 @@ private fun MainBottomBar(
         MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    Surface(
-        color = containerColor,
-        shape = barShape,
-        shadowElevation = if (floating && !blurActive) 8.dp else 0.dp,
-        border = border,
-        modifier = surfaceModifier,
-    ) {
+    val barContent: @Composable BoxScope.() -> Unit = {
+        // Miuix 标准贴底栏顶部细分隔线（对齐 HyperOS 底部导航栏顶边）
+        if (isMiuix && !floating) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(MiuixTheme.colorScheme.dividerLine),
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (blurActive) {
-                        Modifier
-                            .clip(barShape)
-                            .hazeEffect(
-                                state = hazeState,
-                                style = HazeStyle(
-                                    backgroundColor = opaqueContainerColor,
-                                    tint = HazeTint(
-                                        opaqueContainerColor.copy(alpha = if (isDark) 0.56f else 0.66f),
-                                    ),
-                                    blurRadius = 24.dp,
-                                    noiseFactor = 0f,
-                                ),
-                            )
+                    if (floating) {
+                        Modifier.padding(horizontal = 8.dp)
                     } else {
-                        Modifier
+                        Modifier.padding(bottom = bottomInset)
                     },
                 ),
         ) {
-            // Miuix 标准贴底栏顶部细分隔线（对齐 HyperOS 底部导航栏顶边）
-            if (isMiuix && !floating) {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                val slotCount = titles.size
+                val density = LocalDensity.current
+                val slotWidth = maxWidth / slotCount
+                val pillWidth = if (floating) {
+                    slotWidth
+                } else {
+                    (slotWidth - 12.dp).coerceIn(48.dp, 76.dp)
+                }
+                val pillHeight = 48.dp
+                val slotWidthPx = with(density) { slotWidth.toPx() }
+                val pillWidthPx = with(density) { pillWidth.toPx() }
+
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(0.5.dp)
-                        .background(MiuixTheme.colorScheme.dividerLine),
+                        .align(Alignment.CenterStart)
+                        .offset {
+                            val x = (slotWidthPx * animatedIndex + (slotWidthPx - pillWidthPx) / 2f).roundToInt()
+                            IntOffset(x, 0)
+                        }
+                        .size(width = pillWidth, height = pillHeight)
+                        .clip(capsuleShape)
+                        .background(pillColor),
                 )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (floating) {
-                            Modifier.padding(horizontal = 8.dp)
-                        } else {
-                            Modifier.padding(bottom = bottomInset)
-                        },
-                    ),
-            ) {
-                BoxWithConstraints(
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    val slotCount = titles.size
-                    val density = LocalDensity.current
-                    val slotWidth = maxWidth / slotCount
-                    val pillWidth = if (floating) {
-                        slotWidth
-                    } else {
-                        (slotWidth - 12.dp).coerceIn(48.dp, 76.dp)
-                    }
-                    val pillHeight = 48.dp
-                    val slotWidthPx = with(density) { slotWidth.toPx() }
-                    val pillWidthPx = with(density) { pillWidth.toPx() }
-
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .offset {
-                                val x = (slotWidthPx * animatedIndex + (slotWidthPx - pillWidthPx) / 2f).roundToInt()
-                                IntOffset(x, 0)
-                            }
-                            .size(width = pillWidth, height = pillHeight)
-                            .clip(capsuleShape)
-                            .background(pillColor),
-                    )
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        titles.forEachIndexed { index, title ->
-                            val selected = currentIndex == index
-                            val contentTint by animateColorAsState(
-                                targetValue = if (selected) selectedTint else unselectedTint,
-                                animationSpec = tween(durationMillis = 200),
-                                label = "mainBottomBarTint_$index",
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = { onSelect(index) },
-                                    ),
-                                contentAlignment = Alignment.Center,
+                Row(modifier = Modifier.fillMaxSize()) {
+                    titles.forEachIndexed { index, title ->
+                        val selected = currentIndex == index
+                        val contentTint by animateColorAsState(
+                            targetValue = if (selected) selectedTint else unselectedTint,
+                            animationSpec = tween(durationMillis = 200),
+                            label = "mainBottomBarTint_$index",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { onSelect(index) },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
                             ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = icons[index],
-                                        contentDescription = null,
-                                        tint = contentTint,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = title,
-                                        color = contentTint,
-                                        fontSize = 11.sp,
-                                        lineHeight = 13.sp,
-                                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
+                                Icon(
+                                    imageVector = icons[index],
+                                    contentDescription = null,
+                                    tint = contentTint,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = title,
+                                    color = contentTint,
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (glassActive) {
+        // 玻璃态直接把 appGlassSurface 挂在外层 Box：
+        // - 毛玻璃：外层叠加柔和 dropShadow 投影（不被内部 clip 裁剪）+ Haze 实时模糊，
+        //   内层叠加更细的 0.5dp 描边线条勾勒边界；
+        // - 液态玻璃：外层不提前 clip，确保 drawBackdrop 的投影与边缘镜面高光完整外延，内层仅裁剪内容。
+        val frostedBorderColor = if (isDark) {
+            Color.White.copy(alpha = 0.14f)
+        } else {
+            Color.Black.copy(alpha = 0.08f)
+        }
+        Box(
+            modifier = surfaceModifier
+                .then(
+                    if (isFrosted) {
+                        Modifier.dropShadow(
+                            shape = barShape,
+                            shadow = ComposeDropShadow(
+                                radius = 16.dp,
+                                color = Color.Black.copy(alpha = if (isDark) 0.36f else 0.12f),
+                                offset = DpOffset(0.dp, 6.dp),
+                            ),
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .appGlassSurface(
+                    state = glassState,
+                    role = AppGlassRole.FloatingBar,
+                    shape = barShape,
+                    baseColor = opaqueContainerColor,
+                ),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(barShape)
+                    .then(
+                        if (isFrosted) {
+                            Modifier.border(
+                                width = 0.5.dp,
+                                color = frostedBorderColor,
+                                shape = barShape,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
+                barContent()
+            }
+        }
+    } else {
+        Surface(
+            color = opaqueContainerColor,
+            shape = barShape,
+            shadowElevation = if (floating) 8.dp else 0.dp,
+            border = border,
+            modifier = surfaceModifier,
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                barContent()
             }
         }
     }

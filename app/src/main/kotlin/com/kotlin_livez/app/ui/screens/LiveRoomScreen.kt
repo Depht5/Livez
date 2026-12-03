@@ -122,6 +122,7 @@ import com.kotlin_livez.app.ui.DanmakuOverlayView
 import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.deviceOrientationPolicy
 import com.kotlin_livez.app.ui.useWideLayout
+import com.kotlin_livez.app.ui.components.AppGlassRole
 import com.kotlin_livez.app.ui.components.ChatMessageActionSheet
 import com.kotlin_livez.app.ui.components.DanmuSettingsRows
 import com.kotlin_livez.app.ui.components.DanmuSettingsSheet
@@ -143,7 +144,12 @@ import com.kotlin_livez.app.ui.components.RoomSheet
 import com.kotlin_livez.app.ui.components.SettingClickRow
 import com.kotlin_livez.app.ui.components.SettingGroupCard
 import com.kotlin_livez.app.ui.components.SettingSectionTitle
+import com.kotlin_livez.app.ui.components.adaptiveCapsuleShape
+import com.kotlin_livez.app.ui.components.appGlassSource
+import com.kotlin_livez.app.ui.components.appGlassSurface
 import com.kotlin_livez.app.ui.components.performSettingClickHaptic
+import com.kotlin_livez.app.ui.components.rememberAppGlassBackdropState
+import com.kotlin_livez.app.ui.components.resolveActiveGlassEffect
 import com.kotlin_livez.app.ui.nav.liveRoomContainerSharedElement
 import com.kotlin_livez.app.ui.nav.liveRoomCoverSharedElement
 import com.kotlin_livez.app.ui.nav.activateSharedRoom
@@ -1965,10 +1971,17 @@ private fun ChatTabContent(
         userName = MaterialTheme.colorScheme.onSurfaceVariant,
         message = MaterialTheme.colorScheme.onSurface,
     )
+    val chatSurfaceColor = MaterialTheme.colorScheme.surface
+    val chatGlassState = rememberAppGlassBackdropState(
+        backgroundColor = chatSurfaceColor,
+        effect = resolveActiveGlassEffect(),
+    )
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .appGlassSource(chatGlassState),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // 稳定 key（task 10-17-ui-power-and-recomposition-governance）：用 LiveMessage.id
@@ -2045,21 +2058,50 @@ private fun ChatTabContent(
             enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.92f),
             exit = fadeOut(tween(150)),
         ) {
-            // Surface 自带 clip(shape) → 内容里的点击涟漪被胶囊圆角裁剪
-            //（PRD「圆角裁剪水波纹」的同一要求）；shadowElevation = 4.dp 让胶囊浮在列表之上。
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shadowElevation = 4.dp,
-            ) {
-                Text(
-                    text = "回到底部",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier
-                        .clickable(onClick = onJumpToBottom)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                )
+            val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+            val pillShape = adaptiveCapsuleShape()
+            if (chatGlassState.isActive) {
+                // 毛玻璃 / 液态玻璃胶囊：外层承载 appGlassSurface（不提前 clip 以保留液态投影与高光），
+                // 内层裁剪点击涟漪并保持主题高对比文案。
+                Box(
+                    modifier = Modifier.appGlassSurface(
+                        state = chatGlassState,
+                        role = AppGlassRole.FloatingPill,
+                        shape = pillShape,
+                        baseColor = MiuixTheme.colorScheme.tertiaryContainer,
+                    ),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(pillShape)
+                            .clickable(onClick = onJumpToBottom)
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            text = "回到底部",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onTertiaryContainer,
+                        )
+                    }
+                }
+            } else {
+                // Surface 自带 clip(shape) → 内容里的点击涟漪被胶囊圆角裁剪
+                //（PRD「圆角裁剪水波纹」的同一要求）；shadowElevation = 4.dp 让胶囊浮在列表之上。
+                Surface(
+                    shape = if (isMiuix) pillShape else RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shadowElevation = 4.dp,
+                ) {
+                    Text(
+                        text = "回到底部",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier
+                            .clickable(onClick = onJumpToBottom)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
     }

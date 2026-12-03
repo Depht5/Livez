@@ -67,11 +67,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.kotlin_livez.app.app.EventBus
 import com.kotlin_livez.app.app.Site
+import com.kotlin_livez.app.ui.theme.AppGlassEffect
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.LocalUiStyle
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import top.yukonga.miuix.kmp.theme.miuixCapsuleShape
 import kotlin.math.abs
 import kotlin.math.floor
@@ -675,7 +673,8 @@ fun SitePagerTabs(
         val viewportWidthPx = constraints.maxWidth
         // 视口宽度（dp）下发给页内网格：页内不再套第二层 BoxWithConstraints（SubcomposeLayout）
         val viewportWidthDp = maxWidth.value
-        val blurActive = blurTopBar && isMiuixTopBarBlurEnabled()
+        val activeGlass = if (blurTopBar) resolveActiveGlassEffect() else AppGlassEffect.Off
+        val blurActive = activeGlass != AppGlassEffect.Off
 
         val renderTabRow: @Composable (Color) -> Unit = { tabContainerColor ->
             SiteTabRow(
@@ -769,7 +768,8 @@ fun SitePagerTabs(
         }
 
         if (blurActive) {
-            val hazeState = rememberHazeState()
+            val surfaceColor = MaterialTheme.colorScheme.surface
+            val glassState = rememberAppGlassBackdropState(backgroundColor = surfaceColor, effect = activeGlass)
             val density = LocalDensity.current
             val statusBarTop = if (tabBarStatusBarsPadding) {
                 WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -785,8 +785,8 @@ fun SitePagerTabs(
                     renderPagerBody(
                         Modifier
                             .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.surface)
-                            .hazeSource(state = hazeState),
+                            .background(surfaceColor)
+                            .appGlassSource(glassState),
                     )
                 }
                 Column(
@@ -799,7 +799,10 @@ fun SitePagerTabs(
                                 if (measured != topBarHeightDp) topBarHeightDp = measured
                             }
                         }
-                        .hazeEffect(state = hazeState, style = miuixTopBarHazeStyle())
+                        .appGlassSurface(
+                            state = glassState,
+                            role = AppGlassRole.TopBar,
+                        )
                         .pointerInput(Unit) {
                             detectTapGestures { }
                         }

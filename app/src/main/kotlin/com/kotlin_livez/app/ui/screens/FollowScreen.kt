@@ -9,6 +9,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,9 +18,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -47,6 +51,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,16 +68,22 @@ import com.kotlin_livez.app.modules.follow_user.FollowUserController
 import com.kotlin_livez.app.services.FollowService
 import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.AppConfirmDialog
+import com.kotlin_livez.app.ui.components.AppGlassRole
 import com.kotlin_livez.app.ui.components.AppPullToRefresh
 import com.kotlin_livez.app.ui.components.CompactSearchBar
 import com.kotlin_livez.app.ui.components.EmptyHint
 import com.kotlin_livez.app.ui.components.NetImage
 import com.kotlin_livez.app.ui.components.adaptiveCapsuleShape
 import com.kotlin_livez.app.ui.components.adaptiveShape
+import com.kotlin_livez.app.ui.components.appGlassSource
+import com.kotlin_livez.app.ui.components.appGlassSurface
+import com.kotlin_livez.app.ui.components.rememberAppGlassBackdropState
+import com.kotlin_livez.app.ui.components.resolveActiveGlassEffect
 import com.kotlin_livez.app.ui.nav.LocalMainBottomOverlayPadding
 import com.kotlin_livez.app.ui.nav.liveRoomContainerSharedElement
 import com.kotlin_livez.app.ui.nav.liveRoomCoverSharedElement
 import com.kotlin_livez.app.ui.components.resolveLiveRoomGrid
+import com.kotlin_livez.app.ui.theme.AppGlassEffect
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
 import com.kotlin_livez.app.ui.theme.LocalUiStyle
@@ -163,9 +176,11 @@ fun FollowScreen(
         effectiveController.groupOptions
     }
 
-    // 根背景用 surface：与顶栏白条、列表区底一致——原 surfaceContainerLow 会在
-    // 分组按钮行与状态栏区域露出灰底，与页面其他区域形成色差（用户反馈）。
-    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding()) {
+    val activeGlass = resolveActiveGlassEffect()
+    val glassActive = activeGlass != AppGlassEffect.Off
+    val surfaceColor = MaterialTheme.colorScheme.surface
+
+    val renderHeader: @Composable (Color) -> Unit = { barColor ->
         FollowTopBar(
             modeLabel = if (groupMode == FollowGroupMode.liveStatus) "状态分组" else "平台分组",
             onToggleMode = {
@@ -182,17 +197,21 @@ fun FollowScreen(
                 effectiveController.setSearchKeyword(value)
             },
             onRefreshAll = { effectiveController.refreshAllStatus() },
+            containerColor = barColor,
         )
 
         TagChipBar(
             options = groupOptions,
             selectedGroupId = selectedGroupId,
             onSelect = { option -> effectiveController.setGroupOption(option) },
+            translucentChips = glassActive,
         )
 
         // 刷新进度区（进度流在子组件内部收集，tick 只重组本区）
         RefreshProgressSection(followService = ServiceContainer.followService)
+    }
 
+    val renderBody: @Composable (Modifier, androidx.compose.ui.unit.Dp) -> Unit = { bodyModifier, topOverlayPadding ->
         // 下拉刷新（双界面风格自适应：Miuix 走中文回弹 PullToRefresh，M3 走 PullToRefreshBox）：
         // isRefreshing 绑定 FollowService.updating（真实刷新态）；onRefresh 强制全量刷
         // 状态（refreshAllStatus 内部 force 绕过 30s 冷却）。仅列表区参与下拉，
@@ -200,8 +219,9 @@ fun FollowScreen(
         AppPullToRefresh(
             isRefreshing = updating,
             onRefresh = { effectiveController.refreshAllStatus() },
-            modifier = Modifier.fillMaxSize(),
+            modifier = bodyModifier.fillMaxSize(),
             indicatorColor = LiveIndicatorRed,
+            contentPadding = PaddingValues(top = topOverlayPadding),
         ) {
             // 网格规格与首页同源（resolveLiveRoomGrid：列数/行高按视口宽度解析；
             // task 08-29-chat-pin-bubble-follow-grid：关注页排版改为首页同款卡片网格）
@@ -212,10 +232,10 @@ fun FollowScreen(
                     columns = GridCells.Fixed(spec.columns),
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surface),
+                        .background(surfaceColor),
                     contentPadding = PaddingValues(
                         start = 12.dp,
-                        top = 4.dp,
+                        top = 4.dp + topOverlayPadding,
                         end = 12.dp,
                         bottom = 12.dp + bottomOverlayPadding,
                     ),
@@ -255,9 +275,59 @@ fun FollowScreen(
                 // **不得**改读 refreshProgress：该流的订阅已下沉到 RefreshProgressSection
                 // 内部（见上方注释），在本页收集会让每秒多次的进度 tick 重新带动整页重组。
                 if (list.isEmpty() && pageEmpty) {
-                    EmptyHint(text = "暂无关注的用户")
+                    EmptyHint(
+                        text = "暂无关注的用户",
+                        modifier = Modifier.padding(top = topOverlayPadding),
+                    )
                 }
             }
+        }
+    }
+
+    if (glassActive) {
+        val glassState = rememberAppGlassBackdropState(backgroundColor = surfaceColor, effect = activeGlass)
+        val density = LocalDensity.current
+        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        var topBarHeightDp by remember(statusBarTop) {
+            mutableStateOf(statusBarTop + 98.dp)
+        }
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(surfaceColor),
+        ) {
+            renderBody(
+                Modifier.appGlassSource(glassState),
+                topBarHeightDp,
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        if (size.height > 0) {
+                            val measured = with(density) { size.height.toDp() }
+                            if (measured != topBarHeightDp) topBarHeightDp = measured
+                        }
+                    }
+                    .appGlassSurface(
+                        state = glassState,
+                        role = AppGlassRole.TopBar,
+                    )
+                    .pointerInput(Unit) {
+                        detectTapGestures { }
+                    }
+                    .statusBarsPadding(),
+            ) {
+                renderHeader(Color.Transparent)
+            }
+        }
+    } else {
+        // 根背景用 surface：与顶栏白条、列表区底一致——原 surfaceContainerLow 会在
+        // 分组按钮行与状态栏区域露出灰底，与页面其他区域形成色差（用户反馈）。
+        Column(modifier = modifier.fillMaxSize().background(surfaceColor).statusBarsPadding()) {
+            renderHeader(surfaceColor)
+            renderBody(Modifier.weight(1f), 0.dp)
         }
     }
 
@@ -309,12 +379,13 @@ private fun FollowTopBar(
     keyword: String,
     onKeywordChange: (String) -> Unit,
     onRefreshAll: () -> Unit,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     val pillShape = adaptiveCapsuleShape()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(containerColor)
             .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -357,11 +428,13 @@ private fun TagChipBar(
     options: List<FollowGroupOption>,
     selectedGroupId: String,
     onSelect: (FollowGroupOption) -> Unit,
+    translucentChips: Boolean = false,
 ) {
     val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     val chipShape = adaptiveCapsuleShape()
     val unselectedBg = if (isMiuix) {
-        MiuixTheme.colorScheme.surfaceContainer
+        val base = MiuixTheme.colorScheme.surfaceContainer
+        if (translucentChips) base.copy(alpha = 0.72f) else base
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
     }

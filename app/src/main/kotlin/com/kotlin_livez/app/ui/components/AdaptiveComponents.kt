@@ -1,6 +1,5 @@
 package com.kotlin_livez.app.ui.components
 
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -54,16 +53,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kotlin_livez.app.ui.theme.AppGlassEffect
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
-import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
 import com.kotlin_livez.app.ui.theme.LocalUiStyle
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
@@ -114,30 +107,17 @@ fun adaptiveCapsuleShape(): Shape = if (LocalUiStyle.current == AppUiStyle.Miuix
  */
 val LocalTopBarOverlayPadding = compositionLocalOf { 0.dp }
 
-/** 当前环境是否启用 Miuix 顶部栏实时毛玻璃（Miuix 风格且 Android 12+ 支持 RenderEffect）。 */
+/** 当前环境是否启用顶部栏玻璃覆盖层（随「玻璃效果」设置联动，Android 12+ 且当前风格支持时开启）。 */
 @Composable
 fun isMiuixTopBarBlurEnabled(): Boolean =
-    LocalUiStyle.current == AppUiStyle.Miuix && Build.VERSION.SDK_INT >= 31
-
-/** Miuix 顶部 Tab 栏与子页标题栏共用的实时毛玻璃样式（基于页面 surface，深浅/纯黑/动态取色自适应）。 */
-@Composable
-fun miuixTopBarHazeStyle(): HazeStyle {
-    val surface = MiuixTheme.colorScheme.surface
-    val isDark = LocalAppDarkTheme.current
-    return HazeStyle(
-        backgroundColor = surface,
-        tint = HazeTint(surface.copy(alpha = if (isDark) 0.62f else 0.72f)),
-        blurRadius = 25.dp,
-        noiseFactor = 0f,
-    )
-}
+    resolveActiveGlassEffect() != AppGlassEffect.Off
 
 /**
  * 二级页通用脚手架（顶栏 + 内容区）：
- * - Miuix（Android 12+）且 [enableTopBarBlur] 为真：内容区全屏铺底并作为 `hazeSource`，
- *   [AppTopBar] 悬浮叠在顶部并施加实时毛玻璃，同时通过参数与 [LocalTopBarOverlayPadding]
+ * - Miuix（Android 12+ 且玻璃效果非关闭）且 [enableTopBarBlur] 为真：内容区全屏铺底并作为玻璃背景采集源，
+ *   [AppTopBar] 悬浮叠在顶部并按档位施加毛玻璃或液态玻璃，同时通过参数与 [LocalTopBarOverlayPadding]
  *   下发实测顶栏高度（含状态栏 inset），供列表 `contentPadding` / 滚动列顶部留白与下拉刷新使用；
- * - Material 3 / Android 12 以下 / 显式关闭毛玻璃：保持既有垂直 `Column` 堆叠布局，零额外开销。
+ * - Material 3 / Android 12 以下 / 玻璃效果关闭 / 显式禁用：保持既有垂直 `Column` 堆叠布局，零额外开销。
  */
 @Composable
 fun AppPageScaffold(
@@ -148,8 +128,8 @@ fun AppPageScaffold(
     enableTopBarBlur: Boolean = true,
     content: @Composable (topBarPadding: Dp) -> Unit,
 ) {
-    val blurActive = enableTopBarBlur && isMiuixTopBarBlurEnabled()
-    if (!blurActive) {
+    val activeGlass = if (enableTopBarBlur) resolveActiveGlassEffect() else AppGlassEffect.Off
+    if (activeGlass == AppGlassEffect.Off) {
         Column(
             modifier = modifier
                 .fillMaxSize()
@@ -169,7 +149,8 @@ fun AppPageScaffold(
         return
     }
 
-    val hazeState = rememberHazeState()
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val glassState = rememberAppGlassBackdropState(backgroundColor = surfaceColor, effect = activeGlass)
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // SmallTopAppBar 固定内容高 56dp + 状态栏 inset，首帧即精确对齐，再经 onSizeChanged 兜底校准
@@ -180,13 +161,13 @@ fun AppPageScaffold(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
+            .background(surfaceColor),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface)
-                .hazeSource(state = hazeState),
+                .background(surfaceColor)
+                .appGlassSource(glassState),
         ) {
             CompositionLocalProvider(LocalTopBarOverlayPadding provides topBarHeightDp) {
                 content(topBarHeightDp)
@@ -196,7 +177,7 @@ fun AppPageScaffold(
             title = title,
             onBack = onBack,
             actions = actions,
-            hazeState = hazeState,
+            glassState = glassState,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .onSizeChanged { size ->
@@ -211,7 +192,7 @@ fun AppPageScaffold(
 
 /**
  * 二级页通用顶栏（内置顶部状态栏 inset，调用方页面外层勿重复叠 `.statusBarsPadding()`）：
- * - Miuix：使用 [SmallTopAppBar]（居中标题 + Miuix 图标按钮），传入 [hazeState] 时叠加实时毛玻璃；
+ * - Miuix：使用 [SmallTopAppBar]（居中标题 + Miuix 图标按钮），传入激活态 [glassState] 时叠加毛玻璃或液态玻璃；
  * - Material 3：保持既有左对齐 56dp 顶栏规格（48dp 返回区 + 20sp Medium 标题 + 右侧操作槽）。
  */
 @Composable
@@ -220,21 +201,24 @@ fun AppTopBar(
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
-    hazeState: HazeState? = null,
+    glassState: AppGlassBackdropState? = null,
 ) {
     if (LocalUiStyle.current == AppUiStyle.Miuix) {
-        val blurActive = hazeState != null && Build.VERSION.SDK_INT >= 31
-        val topBarModifier = if (blurActive) {
+        val glassActive = glassState != null && glassState.isActive
+        val topBarModifier = if (glassActive) {
             modifier
                 .fillMaxWidth()
-                .hazeEffect(state = hazeState, style = miuixTopBarHazeStyle())
+                .appGlassSurface(
+                    state = glassState,
+                    role = AppGlassRole.TopBar,
+                )
         } else {
             modifier
         }
         SmallTopAppBar(
             title = title,
             modifier = topBarModifier,
-            color = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface,
+            color = if (glassActive) Color.Transparent else MiuixTheme.colorScheme.surface,
             titleColor = MiuixTheme.colorScheme.onSurface,
             defaultWindowInsetsPadding = false,
             navigationIcon = {

@@ -100,6 +100,29 @@ enum class AppUiStyle(val key: String) {
 val LocalUiStyle = staticCompositionLocalOf { AppUiStyle.Miuix }
 
 /**
+ * 界面玻璃效果档位（设置 → 外观 → 玻璃效果，随时热切换）：
+ * - [Off]：关闭实时模糊与液态玻璃，使用纯色容器；
+ * - [Frosted]：毛玻璃（Haze 实时高斯模糊）；
+ * - [Liquid]：液态玻璃（kyant0:backdrop 实时模糊 + 边缘透镜折射 + 镜面高光）。
+ */
+enum class AppGlassEffect(val key: String) {
+    Off(AppSettingsController.kGlassEffectOff),
+    Frosted(AppSettingsController.kGlassEffectFrosted),
+    Liquid(AppSettingsController.kGlassEffectLiquid);
+
+    companion object {
+        fun fromKey(key: String): AppGlassEffect = when (key) {
+            Off.key -> Off
+            Liquid.key -> Liquid
+            else -> Frosted
+        }
+    }
+}
+
+/** 当前用户选择的玻璃效果档位（关闭 / 毛玻璃 / 液态玻璃），由 [AppTheme] 经 CompositionLocal 下发。 */
+val LocalGlassEffect = staticCompositionLocalOf { AppGlassEffect.Frosted }
+
+/**
  * 当前生效的深色态 —— 跟随系统/手动三态解析后的最终结果。
  * 页面内局部色需要按深浅分支时读这里（勿用 isSystemInDarkTheme()，其不感知应用内手动切换）。
  */
@@ -182,6 +205,7 @@ fun AppTheme(
     amoledBlack: Boolean = false,
     dynamicColor: Boolean = false,
     uiStyle: AppUiStyle = AppUiStyle.Miuix,
+    glassEffect: AppGlassEffect = AppGlassEffect.Frosted,
     content: @Composable () -> Unit,
 ) {
     val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -234,6 +258,7 @@ fun AppTheme(
     CompositionLocalProvider(
         LocalAppDarkTheme provides dark,
         LocalUiStyle provides uiStyle,
+        LocalGlassEffect provides glassEffect,
     ) {
         MiuixTheme(
             colors = miuixColors,

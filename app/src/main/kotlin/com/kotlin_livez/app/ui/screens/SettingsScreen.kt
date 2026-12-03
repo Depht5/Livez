@@ -57,15 +57,16 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     val danmuBubble by settings.danmuBubble.collectAsStateWithLifecycle()
     // 动态取色开关（外观分组；API < 31 无 Monet，禁用并提示）
     val isDynamic by settings.isDynamic.collectAsStateWithLifecycle()
-    // 深色模式三态（0 跟随系统/1 浅色/2 深色）+ 纯黑主题 + 界面风格 + 悬浮底栏/毛玻璃
+    // 深色模式三态（0 跟随系统/1 浅色/2 深色）+ 纯黑主题 + 界面风格 + 悬浮底栏/玻璃效果
     val themeMode by settings.themeMode.collectAsStateWithLifecycle()
     val amoledBlack by settings.amoledBlack.collectAsStateWithLifecycle()
     val uiStyle by settings.uiStyle.collectAsStateWithLifecycle()
     val floatingBottomBar by settings.floatingBottomBar.collectAsStateWithLifecycle()
-    val bottomBarBlur by settings.bottomBarBlur.collectAsStateWithLifecycle()
+    val glassEffectMode by settings.glassEffectMode.collectAsStateWithLifecycle()
 
     // 单选对话框显隐
     var showUiStyleDialog by remember { mutableStateOf(false) }
+    var showGlassEffectDialog by remember { mutableStateOf(false) }
     var showThemeModeDialog by remember { mutableStateOf(false) }
     var showMpvProfileDialog by remember { mutableStateOf(false) }
     var showQualityLevelDialog by remember { mutableStateOf(false) }
@@ -127,20 +128,18 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                 checked = floatingBottomBar,
                 onChange = { settings.setFloatingBottomBar(it) },
             )
-            val blurSupported = Build.VERSION.SDK_INT >= 31
+            val glassSupported = Build.VERSION.SDK_INT >= 31
             val isMiuix = uiStyle == AppSettingsController.kUiStyleMiuix
-            val blurEnabled = blurSupported && isMiuix && floatingBottomBar
-            SettingSwitchRow(
-                title = "底栏毛玻璃",
+            val glassEnabled = glassSupported && isMiuix
+            SettingClickRow(
+                title = "玻璃效果",
                 subtitle = when {
-                    !blurSupported -> "实时毛玻璃仅 Android 12+ 支持"
+                    !glassSupported -> "玻璃效果仅 Android 12+ 支持"
                     !isMiuix -> "仅 Miuix 界面风格下可用"
-                    !floatingBottomBar -> "开启「悬浮底栏」后生效"
-                    else -> "为 Miuix 悬浮底栏启用实时毛玻璃效果"
+                    else -> glassEffectLabel(glassEffectMode)
                 },
-                checked = bottomBarBlur,
-                enabled = blurEnabled,
-                onChange = { settings.setBottomBarBlur(it) },
+                enabled = glassEnabled,
+                onClick = { showGlassEffectDialog = true },
             )
         }
 
@@ -249,6 +248,28 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     )
 
     AppSingleChoiceDialog(
+        show = showGlassEffectDialog,
+        title = "玻璃效果",
+        labels = listOf("关闭", "毛玻璃", "液态玻璃"),
+        values = listOf(
+            AppSettingsController.kGlassEffectOff,
+            AppSettingsController.kGlassEffectFrosted,
+            AppSettingsController.kGlassEffectLiquid,
+        ),
+        descriptions = listOf(
+            "使用纯色容器，关闭实时模糊与液态玻璃",
+            "使用实时高斯模糊呈现磨砂玻璃质感",
+            "实时模糊叠加边缘透镜折射与镜面高光（折射需 Android 13+）",
+        ),
+        selectedValue = glassEffectMode,
+        onSelect = { value ->
+            settings.setGlassEffectMode(value)
+            showGlassEffectDialog = false
+        },
+        onDismiss = { showGlassEffectDialog = false },
+    )
+
+    AppSingleChoiceDialog(
         show = showAudioOutputDriverDialog,
         title = "音频输出驱动",
         labels = OtherSettingsController.audioOutputDrivers.values.toList(),
@@ -306,6 +327,17 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
 private fun uiStyleLabel(style: String): String = when (style) {
     AppSettingsController.kUiStyleMaterial3 -> "Material 3"
     else -> "Miuix（HyperOS 风格）"
+}
+
+/** 玻璃效果副标题文案。 */
+private fun glassEffectLabel(mode: String): String = when (mode) {
+    AppSettingsController.kGlassEffectOff -> "关闭"
+    AppSettingsController.kGlassEffectLiquid -> if (Build.VERSION.SDK_INT >= 33) {
+        "液态玻璃"
+    } else {
+        "液态玻璃（当前系统仅模糊与高光）"
+    }
+    else -> "毛玻璃"
 }
 
 /** 清晰度档位副标题文案（对齐旧版 qualityLevelLabel：0 最低 / 2 最高 / 其余中间）。 */

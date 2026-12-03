@@ -2,8 +2,8 @@
 # 修改版本时只改本文件；构建脚本通过 libs.<alias> 引用。
 
 [versions]
-agp = "8.13.2"
-kotlin = "2.3.20"
+agp = "9.2.1"
+kotlin = "2.4.21"
 ksp = "2.3.14"
 
 # AndroidX / Compose
@@ -13,11 +13,12 @@ material = "1.12.0"
 lifecycle = "2.8.6"
 room = "2.8.5"
 datastore = "1.1.1"
-composeBom = "2026.02.00"
+composeBom = "2026.11.01"
 activityCompose = "1.9.2"
 navigationCompose = "2.8.1"
 miuix = "0.8.8"
 haze = "1.7.2"
+backdrop = "2.0.1"
 
 # Kotlin 生态
 coroutines = "1.10.2"
@@ -69,8 +70,10 @@ androidx-navigation-compose = { module = "androidx.navigation:navigation-compose
 
 # Miuix（HyperOS 风格 Compose UI 组件库，与 Material 3 双套并存可热切换；0.8.8 适配 AGP 8.13 / compileSdk 36）
 miuix = { module = "top.yukonga.miuix.kmp:miuix-android", version.ref = "miuix" }
-# Haze（Compose 实时毛玻璃模糊库，Miuix 0.8 官方配套方案，供底栏毛玻璃开关使用）
+# Haze（Compose 实时毛玻璃模糊库，Miuix 0.8 官方配套方案，供毛玻璃档位使用）
 haze = { module = "dev.chrisbanes.haze:haze-android", version.ref = "haze" }
+# Backdrop（Kyant0 AndroidLiquidGlass 2.0.1，设计系统无关的液态玻璃渲染层，供 Miuix / Material 3 共享）
+backdrop = { module = "io.github.kyant0:backdrop", version.ref = "backdrop" }
 
 # Kotlin 生态
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }

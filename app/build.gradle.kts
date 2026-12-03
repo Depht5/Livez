@@ -3,7 +3,7 @@ import java.util.Properties
 // 对应 dart_simple_live/simple_live_app —— Android 原生应用。
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
+    // AGP 9.x 内置 Kotlin 编译支持（不再显式应用 org.jetbrains.kotlin.android）
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     // Kotlin 官方 Compose 编译器插件（版本由版本目录声明，与 Kotlin 同版本）
@@ -19,8 +19,12 @@ val releaseStoreFile = signingProps.getProperty("storeFile", "").takeIf { it.isN
 
 android {
     namespace = "com.kotlin_livez.app"
-    // compileSdk 36（Android 16）：适配 miuix-android 0.8.8 / Compose 1.10.3；AGP 8.13.2 最高推荐 36
-    compileSdk = 36
+    // compileSdk 37.1（Android 17.1）：适配 AGP 9.2 / Compose 1.13 / backdrop 2.0.1
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     buildFeatures {
         buildConfig = true
@@ -74,24 +78,6 @@ android {
         }
     }
 
-    // 自定义 APK 输出文件名（仅影响构建产物文件名，不影响包名/版本/签名）：
-    //   release → Livez-<version>-arm64-v8a.apk
-    //   debug   → Livez_D-<version>-arm64-v8a.apk
-    // 未配置签名时 release 追加 -unsigned，避免未签名包与正式包同名。
-    val apkVersion = defaultConfig.versionName ?: "dev"
-    val hasReleaseSigning = signingConfigs.findByName("release") != null
-    applicationVariants.all {
-        val isDebug = buildType.name == "debug"
-        val unsigned = name == "release" && !hasReleaseSigning
-        outputs.all {
-            val prefix = if (isDebug) "Livez_D" else "Livez"
-            val suffix = if (unsigned) "-unsigned" else ""
-            @Suppress("DEPRECATION")
-            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
-                "$prefix-$apkVersion-arm64-v8a$suffix.apk"
-        }
-    }
-
     // 仅打包 arm64-v8a（测试设备为 arm64 真机；减少包体）
     packaging {
         jniLibs {
@@ -99,6 +85,27 @@ android {
         }
     }
     ndkVersion = "27.0.12077973"
+}
+
+// 自定义 APK 输出文件名（AGP 9.x Variant API：替代旧版 applicationVariants.all，
+// 仅影响构建产物文件名，不影响包名/版本/签名）：
+//   release → Livez-<version>-arm64-v8a.apk
+//   debug   → Livez_D-<version>-arm64-v8a.apk
+// 未配置签名时 release 追加 -unsigned，避免未签名包与正式包同名。
+androidComponents {
+    val apkVersion = android.defaultConfig.versionName ?: "dev"
+    val hasReleaseSigning = releaseStoreFile != null
+    onVariants { variant ->
+        val isDebug = variant.buildType == "debug"
+        val unsigned = variant.name == "release" && !hasReleaseSigning
+        val prefix = if (isDebug) "Livez_D" else "Livez"
+        val suffix = if (unsigned) "-unsigned" else ""
+        variant.outputs
+            .filterIsInstance<com.android.build.api.variant.impl.VariantOutputImpl>()
+            .forEach { output ->
+                output.outputFileName.set("$prefix-$apkVersion-arm64-v8a$suffix.apk")
+            }
+    }
 }
 
 kotlin {
@@ -144,9 +151,10 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     // Material3 组件库（对应 Dart MaterialApp/Material 组件）
     implementation(libs.androidx.compose.material3)
-    // Miuix 组件库（HyperOS 风格 UI，与 Material3 共存支持界面风格热切换）+ Haze 实时毛玻璃
+    // Miuix 组件库（HyperOS 风格 UI，与 Material3 共存支持界面风格热切换）+ Haze 实时毛玻璃 + Backdrop 液态玻璃
     implementation(libs.miuix)
     implementation(libs.haze)
+    implementation(libs.backdrop)
     // foundation 基础能力（LazyVerticalGrid / 手势等，对应 Dart GridView/Listener）
     implementation(libs.androidx.compose.foundation)
     // Compose UI 核心（对应 Dart widget 渲染层）

@@ -41,6 +41,9 @@ class AppSettingsController(
         const val kUpdateChannelGithub = "github"
         const val kUiStyleMiuix = "miuix"
         const val kUiStyleMaterial3 = "material3"
+        const val kGlassEffectOff = "off"
+        const val kGlassEffectFrosted = "frosted"
+        const val kGlassEffectLiquid = "liquid"
         const val kGlobalUserShieldSiteId = "__all__"
         const val kDanmuDedupeModeUser = 0
         const val kDanmuDedupeModeStrict = 1
@@ -282,9 +285,9 @@ class AppSettingsController(
     private val _floatingBottomBar = MutableStateFlow(false)
     val floatingBottomBar: StateFlow<Boolean> = _floatingBottomBar
 
-    /** 底栏毛玻璃开关（默认关闭）：仅 Miuix + 悬浮底栏 + Android 12+ 下启用实时模糊。 */
-    private val _bottomBarBlur = MutableStateFlow(false)
-    val bottomBarBlur: StateFlow<Boolean> = _bottomBarBlur
+    /** 玻璃效果模式（off 关闭 / frosted 毛玻璃 / liquid 液态玻璃）：默认 frosted，衔接 0.3.0-pre2 顶栏毛玻璃。 */
+    private val _glassEffectMode = MutableStateFlow(kGlassEffectFrosted)
+    val glassEffectMode: StateFlow<String> = _glassEffectMode
 
     private val _bilibiliLoginTip = MutableStateFlow(true)
     val bilibiliLoginTip: StateFlow<Boolean> = _bilibiliLoginTip
@@ -550,8 +553,15 @@ class AppSettingsController(
         _uiStyle.value = if (storedUiStyle == kUiStyleMaterial3) kUiStyleMaterial3 else kUiStyleMiuix
         _floatingBottomBar.value =
             localStorage.getValue(LocalStorageService.kFloatingBottomBar, false)
-        _bottomBarBlur.value =
-            localStorage.getValue(LocalStorageService.kBottomBarBlur, false)
+        // 玻璃效果三档（off / frosted / liquid）：首次升级时默认 frosted（衔接 0.3.0-pre2 顶栏毛玻璃）
+        val storedGlass = localStorage.getValue(LocalStorageService.kGlassEffectMode, "")
+        _glassEffectMode.value = when (storedGlass) {
+            kGlassEffectOff, kGlassEffectFrosted, kGlassEffectLiquid -> storedGlass
+            else -> {
+                localStorage.setValue(LocalStorageService.kGlassEffectMode, kGlassEffectFrosted)
+                kGlassEffectFrosted
+            }
+        }
         // 更新渠道：只接受已知渠道，历史脏值回落 gitee（默认渠道）
         val storedChannel = localStorage.getValue(
             LocalStorageService.kUpdateChannel,
@@ -1036,9 +1046,13 @@ class AppSettingsController(
         localStorage.setValue(LocalStorageService.kFloatingBottomBar, e)
     }
 
-    fun setBottomBarBlur(e: Boolean) {
-        _bottomBarBlur.value = e
-        localStorage.setValue(LocalStorageService.kBottomBarBlur, e)
+    fun setGlassEffectMode(value: String) {
+        val normalized = when (value) {
+            kGlassEffectOff, kGlassEffectFrosted, kGlassEffectLiquid -> value
+            else -> kGlassEffectFrosted
+        }
+        _glassEffectMode.value = normalized
+        localStorage.setValue(LocalStorageService.kGlassEffectMode, normalized)
     }
 
     /** 更新渠道（只允许 gitee / github，其余值忽略）。 */

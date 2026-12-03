@@ -24,6 +24,7 @@ import com.kotlin_livez.app.ui.components.SyncProgressHost
 import com.kotlin_livez.app.ui.components.UpdateHost
 import com.kotlin_livez.app.ui.deviceOrientationPolicy
 import com.kotlin_livez.app.ui.nav.AppNavHost
+import com.kotlin_livez.app.ui.theme.AppGlassEffect
 import com.kotlin_livez.app.ui.theme.AppTheme
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.appThemeResolvedDark
@@ -86,6 +87,9 @@ class MainActivity : ComponentActivity() {
             val uiStyleKey by ServiceContainer.appSettings.uiStyle
                 .collectAsStateWithLifecycle()
             val uiStyle = AppUiStyle.fromKey(uiStyleKey)
+            val glassEffectKey by ServiceContainer.appSettings.glassEffectMode
+                .collectAsStateWithLifecycle()
+            val glassEffect = AppGlassEffect.fromKey(glassEffectKey)
             val dark = when (themeMode) {
                 2 -> true
                 1 -> false
@@ -114,6 +118,7 @@ class MainActivity : ComponentActivity() {
                 amoledBlack = amoledBlack,
                 dynamicColor = dynamicColor,
                 uiStyle = uiStyle,
+                glassEffect = glassEffect,
             ) {
                 val navController = rememberNavController()
                 // 注入 Router 双模式导航；离开组合时清空引用避免泄漏

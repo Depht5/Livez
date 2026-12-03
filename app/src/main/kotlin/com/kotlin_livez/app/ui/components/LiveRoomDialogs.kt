@@ -35,6 +35,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -928,9 +929,20 @@ internal fun LiveSettingsRows(
             )
             Spacer(modifier = Modifier.height(6.dp))
         } else {
-            Slider(
+            val sliderState = rememberSliderState(
                 value = currentMinutes.toFloat(),
+                steps = 0,
+                trackRange = 5f..180f,
+            )
+            LaunchedEffect(currentMinutes) {
+                if (sliderState.value.roundToInt() != currentMinutes) {
+                    sliderState.value = currentMinutes.toFloat()
+                }
+            }
+            Slider(
+                state = sliderState,
                 onValueChange = { v ->
+                    sliderState.value = v
                     val m = v.roundToInt().coerceIn(5, 180)
                     if (m != currentMinutes) {
                         view.performSettingSliderHaptic()
@@ -939,8 +951,6 @@ internal fun LiveSettingsRows(
                     settings.setAutoExitDuration(m)
                     controller.setAutoExitMinutes(m)
                 },
-                valueRange = 5f..180f,
-                steps = 0,
                 modifier = Modifier.fillMaxWidth(),
                 track = { state ->
                     SliderDefaults.Track(
@@ -1112,17 +1122,28 @@ private fun SheetSliderRow(
             )
             Spacer(modifier = Modifier.height(6.dp))
         } else {
+            val resolvedSteps = if (showTickDots) (steps ?: (max - min - 1)).coerceAtLeast(0) else 0
+            val clampedValue = value.toFloat().coerceIn(min.toFloat(), max.toFloat())
+            val sliderState = rememberSliderState(
+                value = clampedValue,
+                steps = resolvedSteps,
+                trackRange = min.toFloat()..max.toFloat(),
+            )
+            LaunchedEffect(clampedValue) {
+                if (sliderState.value.roundToInt() != clampedValue.roundToInt()) {
+                    sliderState.value = clampedValue
+                }
+            }
             Slider(
-                value = value.toFloat().coerceIn(min.toFloat(), max.toFloat()),
+                state = sliderState,
                 onValueChange = { v ->
+                    sliderState.value = v
                     val next = v.roundToInt().coerceIn(min, max)
                     if (next != value) {
                         view.performSettingSliderHaptic()
                     }
                     onChange(next)
                 },
-                valueRange = min.toFloat()..max.toFloat(),
-                steps = if (showTickDots) (steps ?: (max - min - 1)).coerceAtLeast(0) else 0,
                 modifier = Modifier.fillMaxWidth(),
                 track = { state ->
                     if (showTickDots) {

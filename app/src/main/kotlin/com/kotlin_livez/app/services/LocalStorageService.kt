@@ -56,7 +56,9 @@ class LocalStorageService(private val appContext: Context) {
         const val kAmoledBlack = "AmoledBlack"
         const val kUiStyle = "UiStyle"
         const val kFloatingBottomBar = "FloatingBottomBar"
+        // 旧版「底栏毛玻璃」键：仅用于一次性升级迁移到 kGlassEffectMode，不再对应设置项
         const val kBottomBarBlur = "BottomBarBlur"
+        const val kGlassEffectMode = "GlassEffectMode"
         const val kDebugModeKey = "DebugMode"
         const val kDanmuSize = "DanmuSize"
         const val kDanmuSpeed = "DanmuSpeed"
