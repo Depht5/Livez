@@ -132,6 +132,14 @@ fun clearSharedRoomIfMatch(siteId: String, roomId: String) {
 private const val SharedTransitionDurationMs = 280
 
 /**
+ * 容器交叉淡化时长（短于 bounds 280ms）：让直播间顶栏等容器内容在展开前半程迅速显现，
+ * 中后程以高清晰度呈现「从卡片宽度连续拉升展开到全屏顶部」的运动；退场对称收拢。
+ * 在 FastOutSlowInEasing 曲线下中点两层不透明度之和 > 1，不会透出底层页面。
+ */
+private const val SharedContainerEnterFadeMs = 220
+private const val SharedContainerExitFadeMs = 180
+
+/**
  * 共享元素/共享容器的 bounds 变换（矩形从源 bounds 插值到目标 bounds）。
  * `BoundsTransform` 是 `fun interface`（`transform(initialBounds: Rect, targetBounds: Rect):
  * FiniteAnimationSpec<Rect>`，同文件 `:155`），故可直接用 lambda 构造；此处显式给出
@@ -190,6 +198,12 @@ fun Modifier.liveRoomCoverSharedElement(
  * 直播间根容器配对——进入时卡片矩形连续扩张为全屏（上下/左右同时展开），卡片内容与
  * 直播间内容交叉淡化，封面 [liveRoomCoverSharedElement] 在容器内同步飞入；返回反向。
  * 即 MaterialContainerTransform 的 Compose 原生等价物。
+ *
+ * 顶部对齐展开（task 12-04-card-expand-transition-polish）：
+ * - 显式使用 [Alignment.TopCenter] 替代默认的 [Alignment.Center]：防止竖屏全屏容器缩放到
+ *   卡片宽度后因居中对齐把顶部标题栏推到卡片上边界之外（观感像从上方凭空淡入）；
+ * - 直播间端用 [ContentScale.Crop]（竖屏等价 FillWidth，平板横屏铺满容器高度无透明空带），
+ *   列表卡片端用 [ContentScale.FillWidth]（防止卡片文字被按高度过度放大）。
  */
 @Composable
 fun Modifier.liveRoomContainerSharedElement(
@@ -210,12 +224,13 @@ fun Modifier.liveRoomContainerSharedElement(
         this@liveRoomContainerSharedElement.sharedBounds(
             rememberSharedContentState(key = liveRoomContainerKey(siteId, roomId)),
             animatedVisibilityScope = animatedVisibilityScope,
-            // 进出场交叉淡化与 bounds 变换统一为 tween(280) + FastOutSlowInEasing
-            // （fadeIn()/fadeOut() 的默认 spec 是 spring(StiffnessMediumLow) —— 见
-            // animation 1.8.2 EnterExitTransition.kt:295，稳定耗时同样比路由转场长）
-            enter = fadeIn(tween(SharedTransitionDurationMs, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(SharedTransitionDurationMs, easing = FastOutSlowInEasing)),
+            enter = fadeIn(tween(SharedContainerEnterFadeMs, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(SharedContainerExitFadeMs, easing = FastOutSlowInEasing)),
             boundsTransform = SharedBoundsTransform,
+            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(
+                contentScale = if (alwaysEnable) ContentScale.Crop else ContentScale.FillWidth,
+                alignment = Alignment.TopCenter,
+            ),
         )
     }
 }
