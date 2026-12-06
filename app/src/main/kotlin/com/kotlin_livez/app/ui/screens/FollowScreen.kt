@@ -80,6 +80,7 @@ import com.kotlin_livez.app.ui.components.appGlassSurface
 import com.kotlin_livez.app.ui.components.rememberAppGlassBackdropState
 import com.kotlin_livez.app.ui.components.resolveActiveGlassEffect
 import com.kotlin_livez.app.ui.nav.LocalMainBottomOverlayPadding
+import com.kotlin_livez.app.ui.nav.hideDuringLiveRoomSharedTransition
 import com.kotlin_livez.app.ui.nav.liveRoomContainerSharedElement
 import com.kotlin_livez.app.ui.nav.liveRoomCoverSharedElement
 import com.kotlin_livez.app.ui.components.resolveLiveRoomGrid
@@ -615,6 +616,8 @@ private fun FollowItemCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(4.dp)
+                        // 一镜到底转场期间隐藏状态角标，落位后以 1:1 尺寸原位淡入，避免随卡片容器放大收缩
+                        .hideDuringLiveRoomSharedTransition(item.siteId, item.roomId)
                         // 先 clip 再 background：胶囊底色严格被圆角裁剪
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color(0x99000000))

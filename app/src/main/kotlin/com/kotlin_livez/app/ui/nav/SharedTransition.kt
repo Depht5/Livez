@@ -7,6 +7,8 @@ import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,11 +17,13 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 
 /**
@@ -138,6 +142,8 @@ private const val SharedTransitionDurationMs = 280
  */
 private const val SharedContainerEnterFadeMs = 220
 private const val SharedContainerExitFadeMs = 180
+/** 卡片落位后，封面辅助覆盖件（如关注卡片状态角标）原位柔和淡入时长。 */
+private const val SharedOverlayRevealFadeMs = 160
 
 /**
  * 共享元素/共享容器的 bounds 变换（矩形从源 bounds 插值到目标 bounds）。
@@ -232,6 +238,55 @@ fun Modifier.liveRoomContainerSharedElement(
                 alignment = Alignment.TopCenter,
             ),
         )
+    }
+}
+
+/**
+ * 一镜到底转场期间隐藏卡片封面上的辅助覆盖件（如关注卡片右上角「直播中 / 未开播」角标），
+ * 避免角标随外层容器 `scaleToBounds` 被放大收缩或漂移；卡片落位（[activeSharedRoomSeed] 清空）后，
+ * 再以 1:1 原始尺寸在原位柔和淡入。
+ *
+ * 性能与零闪烁策略：
+ * - 复用 [activeSharedRoomKey] 的按 `pairKey` 派生门控：仅当前转场的 1 张卡片响应，其余卡片短路；
+ * - 非转场态不创建动画状态与 `graphicsLayer`（零常驻开销）；
+ * - 淡入期通过 `graphicsLayer` 在绘制阶段读透明度，0 逐帧重组；淡入结束后自动卸载图层。
+ */
+@Composable
+fun Modifier.hideDuringLiveRoomSharedTransition(
+    siteId: String,
+    roomId: String,
+): Modifier {
+    val hasSharedScope = LocalSharedTransitionScope.current != null &&
+        LocalNavAnimatedVisibilityScope.current != null
+    if (!hasSharedScope) return this
+
+    val pairKey = liveRoomPairKey(siteId, roomId)
+    val isTargetRoom by remember(pairKey) {
+        derivedStateOf { activeSharedRoomKey == pairKey }
+    }
+    var wasTargetRoom by remember(pairKey) { mutableStateOf(isTargetRoom) }
+    if (isTargetRoom && !wasTargetRoom) {
+        wasTargetRoom = true
+    }
+    if (!isTargetRoom && !wasTargetRoom) return this
+
+    val currentIsTarget by rememberUpdatedState(isTargetRoom)
+    val revealAlpha = animateFloatAsState(
+        targetValue = if (isTargetRoom) 0f else 1f,
+        animationSpec = if (isTargetRoom) {
+            snap()
+        } else {
+            tween(durationMillis = SharedOverlayRevealFadeMs, easing = FastOutSlowInEasing)
+        },
+        finishedListener = { finalValue ->
+            if (!currentIsTarget && finalValue >= 0.999f) {
+                wasTargetRoom = false
+            }
+        },
+        label = "shared_overlay_reveal_alpha",
+    )
+    return this.graphicsLayer {
+        alpha = if (isTargetRoom) 0f else revealAlpha.value
     }
 }
 
