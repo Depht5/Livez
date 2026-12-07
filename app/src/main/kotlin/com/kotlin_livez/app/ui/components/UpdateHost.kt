@@ -95,6 +95,8 @@ fun UpdateHost() {
             waitingPermissionRelease = release
             permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
+            // 实时刷新系统通知开关：避免启动后用户在系统设置关闭通知导致进度条与通知双双不可见
+            notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
             updateService.downloadAndInstall(release)
         }
     }

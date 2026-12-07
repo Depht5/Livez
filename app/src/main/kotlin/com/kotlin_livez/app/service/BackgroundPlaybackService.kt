@@ -34,7 +34,8 @@ class BackgroundPlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, buildNotification())
-        return START_STICKY
+        // 进程被系统回收后不再自动复活空壳前台通知
+        return START_NOT_STICKY
     }
 
     private fun buildNotification(): Notification {
@@ -95,36 +96,58 @@ class BackgroundPlaybackService : Service() {
 object BackgroundPlayback {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val lock = Any()
     private var running = false
     private var pendingStopJob: Job? = null
 
     /** 播放中且设置开启时调用（镜像 Dart _syncBackgroundPlaybackService 的 start 分支）。 */
     fun start() {
-        // 振荡保护：取消挂起的 stop——毫秒级 playing 低谷不产生任何服务启停系统调用
-        pendingStopJob?.cancel()
-        pendingStopJob = null
-        if (running) return
-        running = true
+        val shouldStart = synchronized(lock) {
+            // 振荡保护：取消挂起的 stop——毫秒级 playing 低谷不产生任何服务启停系统调用
+            pendingStopJob?.cancel()
+            pendingStopJob = null
+            if (running) {
+                false
+            } else {
+                running = true
+                true
+            }
+        }
+        if (!shouldStart) return
         val context = com.kotlin_livez.app.di.ServiceContainer.context()
         runCatching {
             context.startForegroundService(Intent(context, BackgroundPlaybackService::class.java))
         }.onFailure {
-            running = false
+            synchronized(lock) { running = false }
             com.kotlin_livez.core.common.CoreLog.e("启动后台播放服务失败", it)
         }
     }
 
     /** 暂停/播放结束/退出直播间时调用（镜像 Dart stop 分支）。 */
     fun stop() {
-        if (!running) return
-        pendingStopJob = scope.launch {
-            delay(STOP_DELAY_MS)
-            pendingStopJob = null
-            running = false
-            val context = com.kotlin_livez.app.di.ServiceContainer.context()
-            runCatching {
-                context.stopService(Intent(context, BackgroundPlaybackService::class.java))
+        synchronized(lock) {
+            if (!running) return
+            // 先取消上一次挂起的延迟停服任务，避免重复 stop 泄漏孤儿任务并误停后续 start
+            pendingStopJob?.cancel()
+            lateinit var job: Job
+            job = scope.launch {
+                delay(STOP_DELAY_MS)
+                val shouldStop = synchronized(lock) {
+                    if (pendingStopJob !== job) {
+                        false
+                    } else {
+                        pendingStopJob = null
+                        running = false
+                        true
+                    }
+                }
+                if (!shouldStop) return@launch
+                val context = com.kotlin_livez.app.di.ServiceContainer.context()
+                runCatching {
+                    context.stopService(Intent(context, BackgroundPlaybackService::class.java))
+                }
             }
+            pendingStopJob = job
         }
     }
 

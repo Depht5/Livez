@@ -22,6 +22,10 @@ object ServiceContainer {
 
     private lateinit var app: Context
 
+    /** 已装配时返回全局 Application Context，单测未装配时返回 null。 */
+    val appContextOrNull: Context?
+        get() = if (::app.isInitialized) app else null
+
     /** 数据库服务（Room：follow / history / tag，对应 Dart DBService）。 */
     val dbService: DBService by lazy { DBService(app) }
 

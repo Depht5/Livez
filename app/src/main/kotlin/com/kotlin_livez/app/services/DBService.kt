@@ -1,6 +1,7 @@
 package com.kotlin_livez.app.services
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.kotlin_livez.app.models.FollowUser
 import com.kotlin_livez.app.models.FollowUserTag
 import com.kotlin_livez.app.models.History
@@ -57,10 +58,44 @@ class DBService(context: Context) {
         return followUserTag
     }
 
-    /** 调整标签顺序（镜像 Dart：清空后按序全量写入）。 */
+    /** 调整标签顺序（事务化清空并按序全量写入，防止中途异常丢表）。 */
     suspend fun updateFollowTagOrder(userTagList: List<FollowUserTag>) {
-        tagDao.clearAll()
-        tagDao.upsertAll(userTagList.map { it.toEntity() })
+        database.withTransaction {
+            tagDao.clearAll()
+            if (userTagList.isNotEmpty()) {
+                tagDao.upsertAll(userTagList.map { it.toEntity() })
+            }
+        }
+    }
+
+    /** 事务化批量导入关注用户（支持覆盖）。 */
+    suspend fun importFollowsInTransaction(follows: List<FollowUser>, overwrite: Boolean) {
+        database.withTransaction {
+            if (overwrite) followDao.clearAll()
+            if (follows.isNotEmpty()) {
+                followDao.upsertAll(follows.map { it.toEntity() })
+            }
+        }
+    }
+
+    /** 事务化批量导入关注标签（支持覆盖）。 */
+    suspend fun importFollowTagsInTransaction(tags: List<FollowUserTag>, overwrite: Boolean) {
+        database.withTransaction {
+            if (overwrite) tagDao.clearAll()
+            if (tags.isNotEmpty()) {
+                tagDao.upsertAll(tags.map { it.toEntity() })
+            }
+        }
+    }
+
+    /** 事务化批量导入观看历史（支持覆盖）。 */
+    suspend fun importHistoriesInTransaction(histories: List<History>, overwrite: Boolean) {
+        database.withTransaction {
+            if (overwrite) historyDao.clearAll()
+            if (histories.isNotEmpty()) {
+                historyDao.upsertAll(histories.map { it.toEntity() })
+            }
+        }
     }
 
     /* ---------- follow_user 相关（镜像 Dart getFollowExist..deleteFollow） ---------- */

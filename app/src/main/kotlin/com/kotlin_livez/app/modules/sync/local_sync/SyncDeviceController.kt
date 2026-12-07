@@ -10,7 +10,9 @@ import com.kotlin_livez.app.services.BulkDataImportService
 import com.kotlin_livez.app.services.SyncClient
 import com.kotlin_livez.app.services.SyncProgress
 import com.kotlin_livez.app.services.SyncProgressCallback
+import com.kotlin_livez.app.services.SyncService
 import com.kotlin_livez.app.services.parseDouyuAccountBody
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,7 +70,7 @@ class SyncDeviceController(
      */
     fun disconnect() {
         dispose()
-        kotlin.concurrent.thread(isDaemon = true, name = "sync-bye") {
+        SyncService.submitBackgroundTask {
             runCatching { kotlinx.coroutines.runBlocking { request.bye(client) } }
         }
     }
@@ -121,6 +123,8 @@ class SyncDeviceController(
                     }
                 }
                 onToast(completionToast("已发送所选数据", skipped))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onToast("同步${currentLabel}失败：${e.message}")
                 Log.logPrint(e)
@@ -230,6 +234,8 @@ class SyncDeviceController(
                     }
                 }
                 onToast(completionToast("已同步所选数据", skipped))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onToast("拉取${currentLabel}失败：${e.message}")
                 Log.logPrint(e)

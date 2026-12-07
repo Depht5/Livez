@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -26,7 +27,12 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /**
@@ -39,8 +45,14 @@ object SyncService {
 
     const val udpPort = 23235
     const val httpPort = 23234
+    const val HEADER_SYNC_TOKEN = "X-Sync-Token"
+    internal const val MAX_SYNC_BODY_BYTES = 16L * 1024 * 1024
+    internal const val MAX_SCAN_CLIENTS = 64
 
     val scanClients = MutableStateFlow<List<SyncClient>>(emptyList())
+
+    /** 本次同步会话的 6 位随机配对码（随 install 生成、stop 清空），所有同步与连接请求均须校验。 */
+    val sessionToken = MutableStateFlow("")
 
     /**
      * 已连接到本机的对端设备（按最近活跃排序、按地址去重、最多 [MAX_CONNECTED_PEERS] 个）。
@@ -50,8 +62,7 @@ object SyncService {
 
     /** 登记来访设备：同名地址刷新至队首；返回是否为「新连接」（供 /info 弹「已连接」toast）。 */
     fun recordConnectedPeer(id: String, name: String, address: String, type: String): Boolean {
-        val existing = connectedPeers.value
-        val isNew = existing.none { it.address == address }
+        val isNew = AtomicBoolean(false)
         val peer = ConnectedPeer(
             id = id,
             name = name.ifBlank { address },
@@ -59,16 +70,17 @@ object SyncService {
             type = type,
             lastSeenAt = System.currentTimeMillis(),
         )
-        connectedPeers.value =
-            (listOf(peer) + existing.filter { it.address != address })
-                .take(MAX_CONNECTED_PEERS)
-        return isNew
+        connectedPeers.update { existing ->
+            isNew.set(existing.none { it.address == address })
+            (listOf(peer) + existing.filter { it.address != address }).take(MAX_CONNECTED_PEERS)
+        }
+        return isNew.get()
     }
 
     /** 移除对端（`/bye` 请求或 UDP bye 帧；静默，无 toast）。 */
     fun removeConnectedPeer(address: String) {
         if (address.isEmpty()) return
-        connectedPeers.value = connectedPeers.value.filter { it.address != address }
+        connectedPeers.update { existing -> existing.filter { it.address != address } }
     }
     val ipAddress = MutableStateFlow("")
     val httpRunning = MutableStateFlow(false)
@@ -109,9 +121,36 @@ object SyncService {
     val peerBye: SharedFlow<String> = _peerBye
 
     private const val MAX_CONNECTED_PEERS = 5
+    private const val HELLO_REPLY_COOLDOWN_MS = 1_000L
+
+    private val serviceLock = Any()
+    private val secureRandom = SecureRandom()
+    private val lastHelloReplyAt = AtomicLong(0L)
+    private val udpSendExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "sync-udp-worker").apply { isDaemon = true }
+    }
 
     @Volatile
     private var started = false
+
+    /** 生成 6 位随机数字配对码。 */
+    internal fun generateSessionToken(): String =
+        secureRandom.nextInt(1_000_000).toString().padStart(6, '0')
+
+    /** 常量时间校验配对码。 */
+    internal fun verifySessionToken(candidate: String?, expected: String = sessionToken.value): Boolean {
+        val trimmed = candidate?.trim().orEmpty()
+        if (expected.isEmpty() || trimmed.isEmpty()) return false
+        return MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            trimmed.toByteArray(Charsets.UTF_8),
+        )
+    }
+
+    /** 提交同步侧轻量后台网络任务（UDP 广播/bye），避免每次新起无界线程。 */
+    internal fun submitBackgroundTask(task: () -> Unit) {
+        runCatching { udpSendExecutor.execute(task) }
+    }
 
     /**
      * 启动同步服务（会话化，task 10-25-lan-sync-polish 用户决策：服务随「局域网同步」流程启停，
@@ -119,12 +158,15 @@ object SyncService {
      * 生命周期由 AppNavHost 的路由栈监视控制：localsync 进入返回栈 → start；离栈 → [stop]。
      */
     fun install(context: Context) {
-        if (started) return
-        started = true
-        deviceId = UUID.randomUUID().toString().split("-").first()
-        acquireMulticastLock(context)
-        listenUDP()
-        initServer()
+        synchronized(serviceLock) {
+            if (started) return
+            started = true
+            deviceId = UUID.randomUUID().toString().split("-").first()
+            sessionToken.value = generateSessionToken()
+            acquireMulticastLock(context)
+            listenUDP()
+            initServer()
+        }
     }
 
     /** 持有多播锁（幂等；拿不到 Wi-Fi 服务时静默跳过，发现功能退化为手动输入地址）。 */
@@ -194,29 +236,37 @@ object SyncService {
             val type = data["type"]?.strOrEmpty()
             // 对端离线（其服务停止时的 UDP bye 帧）：从发现列表移除并通知页面
             if (type == "bye") {
-                scanClients.value = scanClients.value.filter { it.address != fromAddress }
+                scanClients.update { list -> list.filter { it.address != fromAddress } }
                 _peerBye.tryEmit(fromAddress)
                 Log.i("UDP 对端离线：$fromAddress")
                 return
             }
-            // hello 广播：HTTP 服务已启动则回复自身信息
+            // hello 广播：HTTP 服务已启动则限频回复自身信息（防止局域网洪泛放大）
             if (type == "hello") {
                 if (httpRunning.value) {
-                    sendInfo()
+                    val now = System.currentTimeMillis()
+                    val prev = lastHelloReplyAt.get()
+                    if (now - prev >= HELLO_REPLY_COOLDOWN_MS && lastHelloReplyAt.compareAndSet(prev, now)) {
+                        sendInfo()
+                    }
                 }
                 return
             }
-            // 其他端广播：以 datagram 地址入库（能收到即连通）
+            // 其他端广播：以 datagram 地址入库（能收到即连通），限制发现列表上限防止内存滥用
             val address = fromAddress
-            val existing = scanClients.value.any { it.address == address }
-            if (!existing) {
-                scanClients.value = scanClients.value + SyncClient(
-                    id = data["id"]?.strOrEmpty() ?: "",
-                    name = data["name"]?.strOrEmpty() ?: "",
-                    address = address,
-                    port = httpPort,
-                    type = data["type"]?.strOrEmpty() ?: "",
-                )
+            if (address.isEmpty()) return
+            scanClients.update { existing ->
+                if (existing.any { it.address == address } || existing.size >= MAX_SCAN_CLIENTS) {
+                    existing
+                } else {
+                    existing + SyncClient(
+                        id = data["id"]?.strOrEmpty() ?: "",
+                        name = data["name"]?.strOrEmpty() ?: "",
+                        address = address,
+                        port = httpPort,
+                        type = data["type"]?.strOrEmpty() ?: "",
+                    )
+                }
             }
         } catch (e: Exception) {
             Log.logPrint(e)
@@ -253,7 +303,8 @@ object SyncService {
         val socket = udpSocket ?: return
         if (!udpRunning.value) return
         val payload = payloadJson.toByteArray(Charsets.UTF_8)
-        thread(isDaemon = true, name = "sync-udp-send") {
+        submitBackgroundTask {
+            if (socket.isClosed) return@submitBackgroundTask
             try {
                 for (target in broadcastTargets()) {
                     runCatching {
@@ -346,18 +397,36 @@ object SyncService {
 
     /** 停止服务（幂等）：关 socket/HTTP、释放多播锁、**清空发现与已连接列表**（退出同步页时调用）。 */
     fun stop() {
-        started = false
+        val socket: DatagramSocket?
+        val peers: List<ConnectedPeer>
+        val currentDeviceId: String
+        synchronized(serviceLock) {
+            if (!started && udpSocket == null && httpServer == null) return
+            started = false
+            sessionToken.value = ""
+            socket = udpSocket
+            peers = connectedPeers.value.toList()
+            currentDeviceId = deviceId
+            udpSocket = null
+            udpRunning.value = false
+            try {
+                httpServer?.stop()
+            } catch (_: Exception) {
+            }
+            httpServer = null
+            httpRunning.value = false
+            scanClients.value = emptyList()
+            connectedPeers.value = emptyList()
+            runCatching { multicastLock?.takeIf { it.isHeld }?.release() }
+            multicastLock = null
+        }
         // 先向已连接对端发 UDP bye（对端据此弹「连接已中断」并移除连接卡），发完再关 socket。
-        // 发送放独立线程：本函数在主线程被调（路由栈监视/组合销毁），主线程发 UDP 会撞 BlockGuard；
-        // socket 移交该线程关闭，避免「先关 socket 导致 bye 发不出去」的竞态。
-        val socket = udpSocket
-        val peers = connectedPeers.value.toList()
-        udpSocket = null
+        // 发送放串行后台工作线程：本函数在主线程被调，避免撞 BlockGuard 且防止无界建线程。
         if (socket != null && !socket.isClosed) {
-            thread(isDaemon = true, name = "sync-udp-bye") {
+            submitBackgroundTask {
                 runCatching {
                     val bye = buildJsonObject {
-                        put("id", deviceId)
+                        put("id", currentDeviceId)
                         put("type", "bye")
                     }.toString().toByteArray(Charsets.UTF_8)
                     for (peer in peers) {
@@ -376,17 +445,6 @@ object SyncService {
                 runCatching { socket.close() }
             }
         }
-        udpRunning.value = false
-        try {
-            httpServer?.stop()
-        } catch (_: Exception) {
-        }
-        httpServer = null
-        httpRunning.value = false
-        scanClients.value = emptyList()
-        connectedPeers.value = emptyList()
-        runCatching { multicastLock?.takeIf { it.isHeld }?.release() }
-        multicastLock = null
         Log.d("SyncService close")
     }
 
@@ -406,13 +464,14 @@ object SyncService {
         (this as? JsonPrimitive)?.content?.takeIf { it != "null" } ?: ""
 }
 
-/** 同步客户端（对应 Dart SyncClinet）。 */
+/** 同步客户端（对应 Dart SyncClinet，扩展会话配对码 [token]）。 */
 class SyncClient(
     val id: String,
     val name: String,
     val address: String,
     val port: Int,
     val type: String,
+    val token: String = "",
 )
 
 /** 已连接到本机的对端设备（连接提示卡数据；[SyncService.connectedPeers]）。 */
@@ -484,9 +543,8 @@ class SyncHttpServer(port: Int) : NanoHTTPD(port) {
                 put("platform", "android")
             })
             method == Method.GET && uri == "/info" -> {
+                if (!isAuthorized(session)) return unauthorizedResponse()
                 // 连接提示（task 10-25-lan-sync-polish）：登记来访设备，新连接弹「已连接」toast。
-                // 发送端在 query 附带自身身份（fromId/fromName/fromType，Kotlin 端私有扩展）；
-                // Dart 发送方无这些参数 → 退化为仅按地址显示。
                 runCatching {
                     val isNew = service.recordConnectedPeer(
                         id = parms["fromId"].orEmpty(),
@@ -506,17 +564,21 @@ class SyncHttpServer(port: Int) : NanoHTTPD(port) {
                 })
             }
             method == Method.GET && uri == "/bye" -> {
+                if (!isAuthorized(session)) return unauthorizedResponse()
                 // 连接端退出设备页的显式断开（task 10-25）：移除连接提示卡；
-                // 崩溃/杀进程收不到 bye 的场景由 30s TTL 兜底
                 runCatching {
                     service.removeConnectedPeer(session.remoteIpAddress ?: parms["http-client-ip"].orEmpty())
                 }
                 successResponse()
             }
-            method == Method.GET && uri.startsWith("/sync/") ->
+            method == Method.GET && uri.startsWith("/sync/") -> {
+                if (!isAuthorized(session)) return unauthorizedResponse()
                 handleSyncExport(uri.removePrefix("/sync/"))
-            method == Method.POST && uri.startsWith("/sync/") ->
+            }
+            method == Method.POST && uri.startsWith("/sync/") -> {
+                if (!isAuthorized(session)) return unauthorizedResponse()
                 handleSync(uri.removePrefix("/sync/"), session, parms)
+            }
             else -> toJsonResponse(buildJsonObject {
                 put("status", false)
                 put("message", "not found: $method $uri")
@@ -529,6 +591,20 @@ class SyncHttpServer(port: Int) : NanoHTTPD(port) {
         session: IHTTPSession,
         parms: Map<String, String>,
     ): Response {
+        val contentLength = session.headers?.get("content-length")?.toLongOrNull()
+        if (!isSyncContentLengthAllowed(contentLength)) {
+            return newFixedLengthResponse(
+                Response.Status.PAYLOAD_TOO_LARGE,
+                "application/json; charset=utf-8",
+                json.encodeToString(
+                    JsonObject.serializer(),
+                    buildJsonObject {
+                        put("status", false)
+                        put("message", "同步数据体积超过 16 MB 上限")
+                    },
+                ),
+            )
+        }
         // ⚠ 读取 body 必须走 parseBody（按 content-length 精确读取）：
         // session.inputStream 是 keep-alive 的原始 socket 流，readBytes() 读到 body 末尾后
         // 会继续等下一包直到 5s socket 超时（真机实测 2026-10-25：所有 POST 同步必超时）。
@@ -536,6 +612,19 @@ class SyncHttpServer(port: Int) : NanoHTTPD(port) {
         val files = HashMap<String, String>()
         session.parseBody(files)
         val body = files["postData"] ?: ""
+        if (body.toByteArray(Charsets.UTF_8).size > SyncService.MAX_SYNC_BODY_BYTES) {
+            return newFixedLengthResponse(
+                Response.Status.PAYLOAD_TOO_LARGE,
+                "application/json; charset=utf-8",
+                json.encodeToString(
+                    JsonObject.serializer(),
+                    buildJsonObject {
+                        put("status", false)
+                        put("message", "同步数据体积超过 16 MB 上限")
+                    },
+                ),
+            )
+        }
         val overlay = (parms["overlay"] ?: "0").toIntOrNull() ?: 0
         val chunk = SyncChunk(
             chunkIndex = (parms["chunkIndex"] ?: "").toIntOrNull() ?: 1,
@@ -683,8 +772,26 @@ class SyncHttpServer(port: Int) : NanoHTTPD(port) {
         }
     }
 
-    /** 拉取提示去抖时间戳（NanoHTTPD 线程读写，宽松竞态可接受——最多多弹/少弹一次 toast）。 */
+    /** 拉取提示去抖时间戳（NanoHTTPD 线程读写）。 */
+    @Volatile
     private var lastPullToastAt = 0L
+
+    private fun isAuthorized(session: IHTTPSession): Boolean {
+        val token = session.headers?.get(SyncService.HEADER_SYNC_TOKEN.lowercase())
+        return SyncService.verifySessionToken(token)
+    }
+
+    private fun unauthorizedResponse(): Response = newFixedLengthResponse(
+        Response.Status.UNAUTHORIZED,
+        "application/json; charset=utf-8",
+        json.encodeToString(
+            JsonObject.serializer(),
+            buildJsonObject {
+                put("status", false)
+                put("message", "配对码错误或已失效，请核对对方设备上的配对码")
+            },
+        ),
+    )
 
     /** 整批拉取（如「全部数据」）会连发多个 GET，5s 内只弹一次「对端正在拉取数据」。 */
     private fun notifyPullRequested() {
@@ -862,3 +969,9 @@ internal fun chunkProgress(progress: SyncProgress, chunk: SyncChunk): SyncProgre
         message = "${progress.stage} $current/${chunk.itemTotal}",
     )
 }
+
+/** 校验局域网同步请求体长度上限（防恶意大包 OOM）。 */
+internal fun isSyncContentLengthAllowed(
+    contentLength: Long?,
+    maxBytes: Long = SyncService.MAX_SYNC_BODY_BYTES,
+): Boolean = contentLength == null || (contentLength in 0L..maxBytes)

@@ -16,7 +16,9 @@ import com.kotlin_livez.app.BuildConfig
 import com.kotlin_livez.app.MainActivity
 import com.kotlin_livez.app.app.Log
 import com.kotlin_livez.app.app.controller.AppSettingsController
+import com.kotlin_livez.app.requests.HttpClient
 import com.kotlin_livez.core.update.VersionName
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -169,10 +171,11 @@ class UpdateService(
         isLenient = true
     }
 
-    private val client = OkHttpClient.Builder()
+    private val client = HttpClient.INSTANCE.okHttpClient.newBuilder()
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(false)
         .build()
 
     private val _state = MutableStateFlow<State>(State.Idle)
@@ -204,8 +207,10 @@ class UpdateService(
     private var activeCall: okhttp3.Call? = null
 
     init {
-        _releaseDate.value = cachedReleaseDate()
-        cleanupPartialFiles()
+        scope.launch {
+            _releaseDate.value = cachedReleaseDate()
+            cleanupPartialFiles()
+        }
     }
 
     /* ================================ 检查更新 ================================ */
@@ -248,6 +253,8 @@ class UpdateService(
                         _state.value = State.UpToDate(currentVersion())
                     }
                     return@launch
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     lastError = mapError(e)
                     Log.d("更新：渠道 ${channel.id} 检查失败：$lastError")
@@ -376,6 +383,8 @@ class UpdateService(
                     cacheReleaseDate(currentVersion(), date)
                     Log.d("更新：补取发布日期成功 $date（渠道 ${channel.id}）")
                     return@launch
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.d("更新：补取发布日期失败（渠道 ${channel.id}）：${mapError(e)}")
                 }
@@ -393,6 +402,10 @@ class UpdateService(
         val url = release.apkUrl
         if (url.isNullOrBlank()) {
             _download.value = Download.Failed(release, "该版本未提供安装包")
+            return
+        }
+        if (!isSafeUpdateUrl(url)) {
+            _download.value = Download.Failed(release, "更新包链接协议不安全，已阻止下载")
             return
         }
         downloadJob = scope.launch {
@@ -470,24 +483,38 @@ class UpdateService(
             if (!response.isSuccessful) throw UpdateHttpException(response.code)
             val body = response.body ?: throw UpdateDownloadException("下载响应为空")
             val total = body.contentLength()
+            if (total > MAX_APK_BYTES) {
+                throw UpdateDownloadException("安装包体积异常，超过安全限制")
+            }
             var received = 0L
+            var lastUiPercent = -1
+            var lastUiEmitAt = 0L
             var lastNotifiedPercent = -1
             var lastNotifiedAt = 0L
+            _download.value = Download.Downloading(release, 0L, total)
 
             part.outputStream().use { output ->
                 body.byteStream().use { input ->
                     val buffer = ByteArray(BUFFER_SIZE)
                     while (true) {
                         if (!currentCoroutineContext().isActive) {
-                            throw kotlinx.coroutines.CancellationException("已取消")
+                            throw CancellationException("已取消")
                         }
                         val read = input.read(buffer)
                         if (read < 0) break
-                        output.write(buffer, 0, read)
                         received += read
-                        _download.value = Download.Downloading(release, received, total)
-                        val percent = if (total > 0) ((received * 100) / total).toInt() else -1
+                        if (received > MAX_APK_BYTES) {
+                            throw UpdateDownloadException("安装包体积异常，超过安全限制")
+                        }
+                        output.write(buffer, 0, read)
+                        val percent = if (total > 0) ((received * 100) / total).toInt().coerceIn(0, 100) else -1
                         val now = System.currentTimeMillis()
+                        // UI 状态流节流：进度变化 >= 1% 或距上次 >= 100ms，避免 50MB 包每 8KB 触发一次重组
+                        if (percent != lastUiPercent || now - lastUiEmitAt >= UI_EMIT_INTERVAL_MS) {
+                            lastUiPercent = percent
+                            lastUiEmitAt = now
+                            _download.value = Download.Downloading(release, received, total)
+                        }
                         // 通知节流：进度变化 >= 1% 或距上次 >= 250ms
                         if (percent != lastNotifiedPercent && (now - lastNotifiedAt >= NOTIFY_INTERVAL_MS)) {
                             lastNotifiedPercent = percent
@@ -497,6 +524,7 @@ class UpdateService(
                     }
                 }
             }
+            _download.value = Download.Downloading(release, received, total)
             activeCall = null
             notifyProgress(release, 100, received.coerceAtLeast(0L), total)
         }
@@ -527,8 +555,8 @@ class UpdateService(
             }
             val archiveSignature = archiveSignature(file)
             val installedSignature = installedSignature()
-            if (archiveSignature != null && installedSignature != null && archiveSignature != installedSignature) {
-                return "安装包签名与当前应用不一致，已阻止安装（可能来自其他渠道或密钥）"
+            if (!isApkSignatureMatching(archiveSignature, installedSignature)) {
+                return "安装包签名无法校验或与当前应用不一致，已阻止安装"
             }
         } else if (archivePackage != RELEASE_PACKAGE_NAME) {
             return "安装包包名（$archivePackage）不是本应用"
@@ -634,6 +662,10 @@ class UpdateService(
 
     /** 打开渠道的 release 页面（下载失败/无安装包时的兜底）。 */
     fun openReleasePage(url: String) {
+        if (!isSafeUpdateUrl(url)) {
+            Log.d("更新：拒绝打开非 HTTPS 下载页 $url")
+            return
+        }
         runCatching {
             context.startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -772,7 +804,9 @@ class UpdateService(
         const val CONNECT_TIMEOUT_SECONDS = 8L
         const val READ_TIMEOUT_SECONDS = 15L
         const val BUFFER_SIZE = 8 * 1024
+        const val UI_EMIT_INTERVAL_MS = 100L
         const val NOTIFY_INTERVAL_MS = 250L
+        const val MAX_APK_BYTES = 250L * 1024 * 1024
         const val DATE_PREFETCH_MIN_INTERVAL_MS = 5 * 60 * 1000L
 
         /** 正式包包名：debug 变体带 `.debug` 后缀，用它识别「虽是本应用但不是当前包」的 APK。 */
@@ -789,11 +823,23 @@ class UpdateService(
  */
 internal fun selectApkAsset(assets: List<UpdateService.AssetDto>): UpdateService.AssetDto? = assets
     .filter {
-        it.downloadUrl.isNotBlank() &&
+        isSafeUpdateUrl(it.downloadUrl) &&
             (it.name.endsWith(".apk", true) || it.downloadUrl.endsWith(".apk", true))
     }
     .sortedByDescending { it.name.contains("arm64", ignoreCase = true) }
     .firstOrNull()
+
+/** 仅允许 HTTPS 更新链接，防止降级或非法 scheme 注入。 */
+internal fun isSafeUpdateUrl(url: String?): Boolean {
+    val trimmed = url?.trim().orEmpty()
+    return trimmed.startsWith("https://", ignoreCase = true) && trimmed.length > "https://".length
+}
+
+/** Fail-closed 签名校验：任一签名读取失败或不一致均拒绝安装。 */
+internal fun isApkSignatureMatching(archiveSignature: String?, installedSignature: String?): Boolean =
+    !archiveSignature.isNullOrBlank() &&
+        !installedSignature.isNullOrBlank() &&
+        archiveSignature == installedSignature
 
 /** 取「最新」的发布：先滤掉 draft / prerelease，再按发布时间（缺发布时间按最旧）取最大。 */
 internal fun pickLatestRelease(releases: List<UpdateService.ReleaseDto>): UpdateService.ReleaseDto? =

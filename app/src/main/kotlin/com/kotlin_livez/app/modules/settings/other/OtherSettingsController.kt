@@ -66,28 +66,28 @@ class OtherSettingsController(
     )
     }
 
-    /** 读取日志目录（filesDir/log；对应 Dart loadLogFiles）。 */
+    /** 读取日志目录（filesDir/log；对应 Dart loadLogFiles）。目录遍历与 stat 全部在 IO 线程完成。 */
     fun loadLogFiles() {
         scope.launch {
-            val logDir = withContext(Dispatchers.IO) {
-                File(com.kotlin_livez.app.di.ServiceContainer.context().filesDir, "log")
-            }
-            val files = withContext(Dispatchers.IO) {
+            val models = withContext(Dispatchers.IO) {
+                val logDir = File(com.kotlin_livez.app.di.ServiceContainer.context().filesDir, "log")
                 if (!logDir.exists() || !logDir.isDirectory) {
                     emptyList()
                 } else {
-                    logDir.listFiles()?.toList() ?: emptyList()
+                    logDir.listFiles()
+                        .orEmpty()
+                        .mapNotNull { file ->
+                            if (!file.isFile) return@mapNotNull null
+                            LogFileModel(
+                                name = file.name,
+                                path = file.absolutePath,
+                                timeMillis = file.lastModified(),
+                                size = file.length(),
+                            )
+                        }
+                        .sortedByDescending { it.timeMillis }
                 }
             }
-            val models = files.mapNotNull { file ->
-                if (!file.isFile) return@mapNotNull null
-                LogFileModel(
-                    name = file.name,
-                    path = file.absolutePath,
-                    timeMillis = file.lastModified(),
-                    size = file.length(),
-                )
-            }.sortedByDescending { it.timeMillis }
             logFiles.value = models
         }
     }

@@ -68,7 +68,8 @@ class AccountController(
 
         private fun decodeCookieComponent(value: String): String {
             return runCatching { java.net.URLDecoder.decode(value, "UTF-8") }
-                .getOrElse { java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8") }
+                .recoverCatching { java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8") }
+                .getOrDefault(value)
                 .let { decoded ->
                     // URLDecoder 会把 "+" 解释为空格，需还原（镜像 Dart Uri.decodeQueryComponent 语义）
                     decoded.replace("+", " ")
@@ -147,16 +148,42 @@ class AccountController(
     private var countdownJob: Job? = null
 
     init {
+        syncCountdownLoop()
+        scope.launch {
+            douyinAccount.hasCookie.collect {
+                syncCountdownLoop()
+            }
+        }
+    }
+
+    /** 仅当存在可解析且尚未过期的抖音 Cookie 到期时间时启动分钟级倒计时刷新。 */
+    private fun syncCountdownLoop() {
+        val cookie = douyinAccount.cookie
+        val expiry = if (cookie.isNotEmpty()) parseDouyinCookieExpiry(cookie) else null
+        val activeExpiry = expiry != null && !java.time.Duration.between(ZonedDateTime.now(), expiry).isNegative
+        if (!activeExpiry) {
+            countdownJob?.cancel()
+            countdownJob = null
+            return
+        }
+        if (countdownJob?.isActive == true) return
         countdownJob = scope.launch {
             while (true) {
                 delay(60 * 1000L)
                 _douyinCookieCountdownTick.value += 1
+                val currentCookie = douyinAccount.cookie
+                val nextExpiry = if (currentCookie.isNotEmpty()) parseDouyinCookieExpiry(currentCookie) else null
+                if (nextExpiry == null || java.time.Duration.between(ZonedDateTime.now(), nextExpiry).isNegative) {
+                    countdownJob = null
+                    break
+                }
             }
         }
     }
 
     fun dispose() {
         countdownJob?.cancel()
+        countdownJob = null
         scope.coroutineContext[Job]?.cancel()
     }
 
@@ -180,6 +207,7 @@ class AccountController(
         if (!douyinAccount.hasCookie.value) return
         douyinAccount.clearCookie()
         _douyinCookieCountdownTick.value += 1
+        syncCountdownLoop()
         Log.d("Toast: 已清除自定义 Cookie，将使用默认 ttwid")
     }
 
@@ -189,12 +217,14 @@ class AccountController(
         if (text.isEmpty()) {
             douyinAccount.clearCookie()
             _douyinCookieCountdownTick.value += 1
+            syncCountdownLoop()
             Log.d("Toast: 已清除自定义 Cookie，将使用默认 ttwid")
             return
         }
         val cookie = DouyinCookieHelper.normalizeInput(text)
         douyinAccount.setCookie(cookie)
         _douyinCookieCountdownTick.value += 1
+        syncCountdownLoop()
         if (DouyinCookieHelper.isOnlyTtwid(cookie)) {
             Log.d("Toast: 已保存 ttwid；搜索仍可能需要完整登录 Cookie")
         } else {
@@ -212,6 +242,7 @@ class AccountController(
         val cookie = DouyinCookieHelper.normalizeInput(input)
         douyinAccount.setCookie(cookie)
         _douyinCookieCountdownTick.value += 1
+        syncCountdownLoop()
         if (DouyinCookieHelper.isOnlyTtwid(cookie)) {
             Log.d("Toast: 已导入 ttwid；搜索仍可能需要完整登录 Cookie")
         } else {

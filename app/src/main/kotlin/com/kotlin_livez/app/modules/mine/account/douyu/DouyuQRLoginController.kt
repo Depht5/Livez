@@ -4,10 +4,12 @@ import com.kotlin_livez.app.app.Log
 import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.core.common.DouyuPassport
 import com.kotlin_livez.core.common.DouyuQrStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,6 +72,8 @@ class DouyuQRLoginController {
                 qrContent.value = content
                 status.value = DouyuQRStatus.Unscanned
                 startPoll()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.logPrint(e)
                 onToast?.invoke(e.message ?: "斗鱼二维码加载失败")
@@ -86,6 +90,8 @@ class DouyuQRLoginController {
                 delay(POLL_INTERVAL_MS)
                 val next = try {
                     withContext(Dispatchers.IO) { passport.poll() }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.logPrint(e)
                     onToast?.invoke(e.message ?: "斗鱼扫码状态查询失败")
@@ -121,10 +127,13 @@ class DouyuQRLoginController {
         }
     }
 
-    /** 页面退出：停轮询 + 清会话 Cookie（对应 Dart onClose）。 */
+    /** 页面退出：停轮询、取消整条作用域、清回调与会话 Cookie（对应 Dart onClose）。 */
     fun close() {
         pollJob?.cancel()
         pollJob = null
+        scope.cancel()
+        onToast = null
+        onExit = null
         passport.close()
     }
 

@@ -87,8 +87,8 @@ fun HistoryScreen(modifier: Modifier = Modifier) {
     var showClearDialog by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<History?>(null) }
     var lastDeleteTarget by remember { mutableStateOf<History?>(null) }
-    if (pendingDelete != null) {
-        lastDeleteTarget = pendingDelete
+    androidx.compose.runtime.SideEffect {
+        if (pendingDelete != null) lastDeleteTarget = pendingDelete
     }
 
     // 首次进入加载（对齐原 Activity onCreate 的 controller.loadData()）

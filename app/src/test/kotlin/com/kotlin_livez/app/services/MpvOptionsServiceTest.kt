@@ -80,4 +80,26 @@ class MpvOptionsServiceTest {
         )
         assertTrue(MpvOptionsService.profileDescriptions.values.all { it.isNotBlank() })
     }
+
+    @Test
+    fun parseOptions_blocksDangerousMpvOptions() {
+        val parsed = MpvOptionsService.parseOptions(
+            """
+            # 允许的常规播放选项
+            deband=yes
+            --cache-secs=10
+            # 高危选项应被拦截
+            script=/data/local/tmp/evil.lua
+            scripts=/tmp/a.lua
+            script-opts=foo=bar
+            load-scripts=yes
+            log-file=/sdcard/leak.log
+            stream-dump=/sdcard/dump.ts
+            config-dir=/tmp/cfg
+            http-header-fields=Cookie: steal=1
+            include=/etc/passwd
+            """.trimIndent(),
+        )
+        assertEquals(mapOf("deband" to "yes", "cache-secs" to "10"), parsed)
+    }
 }

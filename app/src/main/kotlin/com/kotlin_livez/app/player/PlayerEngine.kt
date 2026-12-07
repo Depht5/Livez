@@ -8,6 +8,18 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
+
+/**
+ * 播放器结构化错误事件：随事件携带 [isOpenFailure]，避免跨 JNI/主线程读取共享可变布尔位产生竞态。
+ */
+data class PlayerErrorEvent(
+    val message: String,
+    val isOpenFailure: Boolean = false,
+)
 
 /**
  * 播放器状态（对应 media_kit `Player.state` 的核心字段）。
@@ -39,15 +51,19 @@ class PlayerEngine private constructor() {
         private const val TAG = "PlayerEngine"
     }
 
+    @Volatile
     private var created = false
 
     /**
      * MPVLib 0.4.x 是进程级静态单例，而 Compose 转场可能让旧、新页面短暂共存。
      * 会话号保证迟到的旧页面回调不能释放或改绑新页面正在使用的播放器。
+     * 读写锁保护原生上下文生命周期：initialize/releaseSession 持写锁，常规 JNI 属性/命令持读锁，
+     * 防止并发 releaseSession 执行 MPVLib.destroy() 与在途 JNI 调用产生原生 UAF/SIGSEGV。
      */
-    private val lifecycleLock = Any()
+    private val lifecycleLock = ReentrantReadWriteLock()
     private var nextSessionId = 0L
     private var activeSessionId: Long? = null
+    @Volatile
     private var surfaceAttached = false
 
     /** 初始化时实际使用的 vo（clamp 后）；attachSurface 恢复用（见 attachSurface 根因说明）。 */
@@ -104,8 +120,8 @@ class PlayerEngine private constructor() {
     var bufferMs: Long = 0L
         private set
 
-    private val _errorEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
-    val errorEvents: SharedFlow<String> = _errorEvents
+    private val _errorEvents = MutableSharedFlow<PlayerErrorEvent>(extraBufferCapacity = 16)
+    val errorEvents: SharedFlow<PlayerErrorEvent> = _errorEvents
 
     /**
      * 当前 loadfile 是否仍在等待出画：`open()` 置 true，`stop()` / 释放会话置 false。
@@ -178,28 +194,32 @@ class PlayerEngine private constructor() {
         override fun eventProperty(property: String, value: Long) {
             when (property) {
                 "video-params/w" -> {
-                    _state.value = _state.value.copy(width = value.toInt())
+                    _state.update { it.copy(width = value.toInt()) }
                     _widthEvents.tryEmit(value.toInt())
                     emitVideoParams()
                 }
                 "video-params/h" -> {
-                    _state.value = _state.value.copy(height = value.toInt())
+                    _state.update { it.copy(height = value.toInt()) }
                     _heightEvents.tryEmit(value.toInt())
                     emitVideoParams()
                 }
-                "duration" -> _state.value = _state.value.copy(durationMs = value * 1000)
+                "duration" -> _state.update { it.copy(durationMs = value * 1000) }
             }
         }
 
         override fun eventProperty(property: String, value: Boolean) {
             when (property) {
                 "pause" -> {
-                    _state.value = _state.value.copy(playing = !value)
+                    _state.update { it.copy(playing = !value) }
                     _playingEvents.tryEmit(!value)
                 }
                 "paused-for-cache" -> {
-                    _state.value = _state.value.copy(pausedForCache = value)
-                    _playingEvents.tryEmit(!_state.value.playing && !value)
+                    var currentPlaying = false
+                    _state.update { state ->
+                        currentPlaying = state.playing
+                        state.copy(pausedForCache = value)
+                    }
+                    _playingEvents.tryEmit(currentPlaying && !value)
                 }
                 "eof-reached" -> {
                     // 仅真 EOF 视为播放结束（对应 media_kit 以 eof-reached 判定 completed）。
@@ -209,7 +229,7 @@ class PlayerEngine private constructor() {
                     // 结束" → mediaEnd 无限重试重拉流。eof-reached 属性只在真 EOF 翻 true，
                     // 替换/停止/错误型 END_FILE 不再误判。
                     if (value) {
-                        _state.value = _state.value.copy(completed = true, playing = false)
+                        _state.update { it.copy(completed = true, playing = false) }
                         _completedEvents.tryEmit(true)
                     }
                 }
@@ -218,8 +238,8 @@ class PlayerEngine private constructor() {
 
         override fun eventProperty(property: String, value: String) {
             when (property) {
-                "media-title" -> _state.value = _state.value.copy(mediaTitle = value)
-                "speed" -> _state.value = _state.value.copy(speed = value.toDoubleOrNull() ?: 1.0)
+                "media-title" -> _state.update { it.copy(mediaTitle = value) }
+                "speed" -> _state.update { it.copy(speed = value.toDoubleOrNull() ?: 1.0) }
             }
         }
 
@@ -227,10 +247,10 @@ class PlayerEngine private constructor() {
             when (property) {
                 "duration" -> {
                     val ms = (value * 1000).toLong()
-                    _state.value = _state.value.copy(durationMs = ms)
+                    _state.update { it.copy(durationMs = ms) }
                 }
                 "video-params/aspect" -> {
-                    _state.value = _state.value.copy(aspect = value)
+                    _state.update { it.copy(aspect = value) }
                     emitVideoParams()
                 }
             }
@@ -250,7 +270,7 @@ class PlayerEngine private constructor() {
                         expectMedia = false
                         lastOpenFailed = true
                         com.kotlin_livez.app.app.Log.w("[mpv-event] end-file（开流失败）")
-                        _errorEvents.tryEmit("打开失败")
+                        _errorEvents.tryEmit(PlayerErrorEvent("打开失败", isOpenFailure = true))
                     } else {
                         com.kotlin_livez.app.app.Log.i("[mpv-event] end-file")
                     }
@@ -268,7 +288,7 @@ class PlayerEngine private constructor() {
                     // 置 null 会让全屏 letterbox 布局瞬间回退铺满再缩回（右侧黑条闪失）；
                     // 同会话 loadfile 保留上一画尺寸，新流 video-params 变化时自然覆盖，
                     // 会话级复位由 releaseSession 的整体 state 重置承担。
-                    _state.value = _state.value.copy(completed = false, playing = true)
+                    _state.update { it.copy(completed = false, playing = true) }
                     _completedEvents.tryEmit(false)
                     com.kotlin_livez.app.app.Log.i("[mpv-event] start-file")
                 }
@@ -314,17 +334,14 @@ class PlayerEngine private constructor() {
         configDir: String,
         cacheDir: String,
         config: MpvInitConfig,
-    ): Long {
-        val sessionId = synchronized(lifecycleLock) {
-            val id = ++nextSessionId
-            val previous = activeSessionId
-            activeSessionId = id
-            if (previous != null) {
-                com.kotlin_livez.app.app.Log.w("播放器会话被接管：old=$previous new=$id")
-            }
-            id
+    ): Long = lifecycleLock.write {
+        val sessionId = ++nextSessionId
+        val previous = activeSessionId
+        activeSessionId = sessionId
+        if (previous != null) {
+            com.kotlin_livez.app.app.Log.w("播放器会话被接管：old=$previous new=$sessionId")
         }
-        if (created) return sessionId
+        if (created) return@write sessionId
         created = true
         _initError.value = null
         try {
@@ -338,12 +355,12 @@ class PlayerEngine private constructor() {
             val message = "播放器初始化失败：${e.message ?: e.javaClass.simpleName}"
             _initError.value = message
             try {
-                _errorEvents.tryEmit(message)
+                _errorEvents.tryEmit(PlayerErrorEvent(message, isOpenFailure = false))
             } catch (_: Exception) {
             }
             com.kotlin_livez.app.app.Log.logPrint(e)
         }
-        return sessionId
+        sessionId
     }
 
     private fun doInitialize(
@@ -435,8 +452,8 @@ class PlayerEngine private constructor() {
      * 跨 JNI 回调，而唯一消费方（播放停滞看门狗）每 2 秒才读一次。改为由消费方在
      * `tickPlaybackWatchdog()` 及前后台切换点主动调用一次，播放期零高频回调。
      */
-    fun pollPlaybackMetrics() {
-        if (!ensureReady("pollPlaybackMetrics")) return
+    fun pollPlaybackMetrics() = lifecycleLock.read {
+        if (!ensureReady("pollPlaybackMetrics")) return@read
         runCatching {
             val pos = MPVLib.getPropertyDouble("time-pos")
             if (pos != null && !pos.isNaN() && pos >= 0.0) {
@@ -462,16 +479,16 @@ class PlayerEngine private constructor() {
         }
     }
 
-    fun attachSurface(sessionId: Long, surface: android.view.Surface): Boolean {
-        if (!isActiveSession(sessionId, "attachSurface")) return false
-        if (!ensureReady("attachSurface")) return false
+    fun attachSurface(sessionId: Long, surface: android.view.Surface): Boolean = lifecycleLock.write {
+        if (!isActiveSessionLocked(sessionId, "attachSurface")) return@write false
+        if (!ensureReady("attachSurface")) return@write false
         if (!surface.isValid) {
             com.kotlin_livez.app.app.Log.w(
                 "拒绝绑定无效 Surface：session=$sessionId surface=${System.identityHashCode(surface)}",
             )
-            return false
+            return@write false
         }
-        return runCatching {
+        runCatching {
             // MPVLib 的 Surface 绑定不是 swap。若存在旧绑定，先关闭 VO 再解绑，避免
             // MediaCodec 继续持有已经销毁的旧 Surface。随后必须先 attach 新 Surface，
             // 再恢复 VO；原实现的相反顺序会让解码器在重进时仍关联旧 Surface。
@@ -503,40 +520,43 @@ class PlayerEngine private constructor() {
      * native use-after-free 直接 SIGSEGV。
      * 统一收口到本方法：先过 `ensureReady`（未初始化安全返回），`runCatching` 仅兜 Java 异常。
      */
-    fun setSurfaceSize(sessionId: Long, width: Int, height: Int) {
-        if (!isActiveSession(sessionId, "setSurfaceSize")) return
-        if (!ensureReady("setSurfaceSize")) return
+    fun setSurfaceSize(sessionId: Long, width: Int, height: Int) = lifecycleLock.read {
+        if (!isActiveSessionLocked(sessionId, "setSurfaceSize")) return@read
+        if (!ensureReady("setSurfaceSize")) return@read
         runCatching { MPVLib.setPropertyString("android-surface-size", "${width}x$height") }
     }
 
     /** SurfaceView 已销毁；真正释放由当前页面的 [releaseSession] 完成。 */
-    fun surfaceDestroyed(sessionId: Long, surface: android.view.Surface) {
-        if (!isActiveSession(sessionId, "surfaceDestroyed")) return
+    fun surfaceDestroyed(sessionId: Long, surface: android.view.Surface) = lifecycleLock.write {
+        if (!isActiveSessionLocked(sessionId, "surfaceDestroyed")) return@write
         com.kotlin_livez.app.app.Log.i(
             "Surface 已销毁：session=$sessionId surface=${System.identityHashCode(surface)}",
         )
         // 后台播放关键（task fullscreen-status-follow-style-background-play）：Activity 停止
         // 时 SurfaceView 的 surface 被系统销毁，mediacodec_embed 继续向失效 surface 送帧会让
-        // 解码器报错并在 ~10s 后中止整个播放（切后台"声音必停"的根因）。切 vo=null 后 mpv
-        // 以纯音频续播（mpv-android 同款处理）；surfaceCreated → attachSurface 会重挂新
-        // surface 并恢复 vo，画面随之恢复。
-        if (surfaceAttached) {
-            runCatching { MPVLib.setPropertyString("vo", "null") }
-                .onFailure { com.kotlin_livez.app.app.Log.e("切 vo=null 失败", it) }
+        // 解码器报错并在 ~10s 后中止整个播放（切后台"声音必停"的根因）。切 vo=null + force-window=no
+        // + detachSurface 完整释放原生 ANativeWindow 引用，mpv 以纯音频续播；回到前台后
+        // surfaceCreated → attachSurface 重挂新 surface 并恢复 vo。
+        if (surfaceAttached && created) {
+            runCatching {
+                MPVLib.setPropertyString("vo", "null")
+                MPVLib.setOptionString("force-window", "no")
+                MPVLib.detachSurface()
+            }.onFailure { com.kotlin_livez.app.app.Log.e("解绑 Surface 失败", it) }
             surfaceAttached = false
         }
     }
 
-    private fun isActiveSession(sessionId: Long, op: String): Boolean {
-        val active = synchronized(lifecycleLock) { activeSessionId }
+    private fun isActiveSessionLocked(sessionId: Long, op: String): Boolean {
+        val active = activeSessionId
         if (active == sessionId) return true
         com.kotlin_livez.app.app.Log.w("忽略过期播放器会话调用：op=$op session=$sessionId active=$active")
         return false
     }
 
     /** 打开媒体（对应 Dart player.open(Media)。httpHeaders 转 http-header-fields）。 */
-    fun open(url: String, httpHeaders: Map<String, String> = emptyMap()) {
-        if (!ensureReady("open")) return
+    fun open(url: String, httpHeaders: Map<String, String> = emptyMap()) = lifecycleLock.read {
+        if (!ensureReady("open")) return@read
         // 新流起点：进度与前探量归零，避免旧流的读数被看门狗当成新流基准
         positionMs = 0L
         bufferMs = 0L
@@ -546,36 +566,27 @@ class PlayerEngine private constructor() {
         mediaLoaded = false
         lastOpenFailed = false
         com.kotlin_livez.app.app.Log.i("提交 loadfile：surfaceAttached=$surfaceAttached")
-        // `http-header-fields` 是 mpv 的**逗号分隔字符串列表**，且是跨 loadfile 持久的会话级状态：
-        // 1) 必须无条件写入（本次无自定义头时写空串清空）。只在非空时设置，会让上一个站点的头
-        //    一直留在 mpv 里 —— 真机日志实证：斗鱼开播 3 次「空头」全部成功，29 次「继承到 B 站/
-        //    虎牙头」全部 `HTTP error 400`，刷新也救不回来（task 10-30-douyu-playback-header-leak）。
-        // 2) 值内的逗号必须转义：虎牙 UA 形如 `HYSDK(Windows, 30000002)_APP(…)`，不转义会被
-        //    拆成两条头，其中一条没有冒号 → 斗鱼 CDN 同样 400。
         runCatching {
             MPVLib.setPropertyString("http-header-fields", PlaybackHttpHeaders.encode(httpHeaders))
         }
-        // 对齐 media_kit open(play: true)：mpv 的 pause 属性跨 loadfile 持久保留，
-        // 暂停中刷新/切线/重试会让新流以暂停态启动，且 START_FILE 乐观置位使按钮
-        // 显示"播放中"（需点两次才能恢复）。open 即视为开始播放，显式清除 pause。
         MPVLib.setPropertyBoolean("pause", false)
         MPVLib.command(arrayOf("loadfile", url))
     }
 
-    fun play() {
-        if (!ensureReady("play")) return
-        _state.value = _state.value.copy(playing = true)
+    fun play() = lifecycleLock.read {
+        if (!ensureReady("play")) return@read
+        _state.update { it.copy(playing = true) }
         MPVLib.setPropertyBoolean("pause", false)
     }
 
-    fun pause() {
-        if (!ensureReady("pause")) return
-        _state.value = _state.value.copy(playing = false)
+    fun pause() = lifecycleLock.read {
+        if (!ensureReady("pause")) return@read
+        _state.update { it.copy(playing = false) }
         MPVLib.setPropertyBoolean("pause", true)
     }
 
-    fun stop() {
-        if (!ensureReady("stop")) return
+    fun stop() = lifecycleLock.read {
+        if (!ensureReady("stop")) return@read
         // 用户/页面主动停止：不再把随后的 END_FILE 当开流失败（见 expectMedia 注释）
         expectMedia = false
         loadStarted = false
@@ -585,74 +596,80 @@ class PlayerEngine private constructor() {
         MPVLib.command(arrayOf("stop"))
     }
 
-    fun seek(positionMs: Long) {
-        if (!ensureReady("seek")) return
+    fun seek(positionMs: Long) = lifecycleLock.read {
+        if (!ensureReady("seek")) return@read
         MPVLib.setPropertyDouble("time-pos", positionMs / 1000.0)
     }
 
-    fun setVolume(volume: Double) {
-        if (!ensureReady("setVolume")) return
+    fun setVolume(volume: Double) = lifecycleLock.read {
+        if (!ensureReady("setVolume")) return@read
         val clamped = volume.coerceIn(0.0, 100.0)
-        _state.value = _state.value.copy(volume = clamped)
+        _state.update { it.copy(volume = clamped) }
         MPVLib.setPropertyDouble("volume", clamped)
     }
 
-    fun setRate(rate: Double) {
-        if (!ensureReady("setRate")) return
-        _state.value = _state.value.copy(rate = rate)
+    fun setRate(rate: Double) = lifecycleLock.read {
+        if (!ensureReady("setRate")) return@read
+        _state.update { it.copy(rate = rate) }
         MPVLib.setPropertyDouble("speed", rate)
     }
 
-    fun setMuted(muted: Boolean) {
-        if (!ensureReady("setMuted")) return
+    fun setMuted(muted: Boolean) = lifecycleLock.read {
+        if (!ensureReady("setMuted")) return@read
         MPVLib.setPropertyBoolean("mute", muted)
     }
 
     /** 设置 mpv 原生属性（对应 Dart nativePlayer.setProperty）。 */
-    fun setProperty(name: String, value: String) {
-        if (!ensureReady("setProperty/$name")) return
+    fun setProperty(name: String, value: String) = lifecycleLock.read {
+        if (!ensureReady("setProperty/$name")) return@read
         runCatching { MPVLib.setPropertyString(name, value) }
     }
 
-    fun setPropertyBoolean(name: String, value: Boolean) {
-        if (!ensureReady("setPropertyBoolean/$name")) return
+    fun setPropertyBoolean(name: String, value: Boolean) = lifecycleLock.read {
+        if (!ensureReady("setPropertyBoolean/$name")) return@read
         runCatching { MPVLib.setPropertyBoolean(name, value) }
     }
 
     /** 截图（对应 Dart player.screenshot()，经 mpv screenshot-to-file 落盘后读取）。 */
-    fun screenshot(cacheDir: String): Bitmap? {
-        if (!ensureReady("screenshot")) return null
-        val file = java.io.File(cacheDir, "sl_screenshot_${System.currentTimeMillis()}.png")
-        return try {
+    fun screenshot(cacheDir: String): Bitmap? = lifecycleLock.read {
+        if (!ensureReady("screenshot")) return@read null
+        val file = runCatching {
+            java.io.File.createTempFile("sl_screenshot_", ".png", java.io.File(cacheDir))
+        }.getOrNull() ?: return@read null
+        try {
             MPVLib.command(arrayOf("screenshot-to-file", file.absolutePath, "video"))
-            if (file.exists()) {
-                val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
-                file.delete()
-                bmp
+            if (file.exists() && file.length() > 0L) {
+                android.graphics.BitmapFactory.decodeFile(file.absolutePath)
             } else {
                 null
             }
-        } catch (e: Exception) {
+        } catch (_: Throwable) {
             null
+        } finally {
+            runCatching { file.delete() }
         }
     }
 
     /** 读取属性（未初始化时安全返回 null，见 [ensureReady] 根因说明）。 */
-    fun getPropertyString(name: String): String? =
+    fun getPropertyString(name: String): String? = lifecycleLock.read {
         if (!ensureReady("getPropertyString/$name")) null
         else runCatching { MPVLib.getPropertyString(name) }.getOrNull()
+    }
 
-    fun getPropertyInt(name: String): Int? =
+    fun getPropertyInt(name: String): Int? = lifecycleLock.read {
         if (!ensureReady("getPropertyInt/$name")) null
         else runCatching { MPVLib.getPropertyInt(name) }.getOrNull()
+    }
 
-    fun getPropertyDouble(name: String): Double? =
+    fun getPropertyDouble(name: String): Double? = lifecycleLock.read {
         if (!ensureReady("getPropertyDouble/$name")) null
         else runCatching { MPVLib.getPropertyDouble(name) }.getOrNull()
+    }
 
-    fun getPropertyBoolean(name: String): Boolean? =
+    fun getPropertyBoolean(name: String): Boolean? = lifecycleLock.read {
         if (!ensureReady("getPropertyBoolean/$name")) null
         else runCatching { MPVLib.getPropertyBoolean(name) }.getOrNull()
+    }
 
     /**
      * 按需读取当前 mpv 播放诊断快照（供直播间「播放信息」弹窗展示与定时刷新）。
@@ -660,8 +677,8 @@ class PlayerEngine private constructor() {
      * 仅在弹窗打开期间按需调用，不注册常驻 mpv 属性观察，关闭弹窗后零 JNI 回调开销；
      * 播放器尚未初始化或已销毁时直接返回空快照，不产生刷屏警告日志。
      */
-    fun readPlaybackInfo(): PlaybackInfoSnapshot {
-        if (!created) return PlaybackInfoSnapshot.EMPTY
+    fun readPlaybackInfo(): PlaybackInfoSnapshot = lifecycleLock.read {
+        if (!created) return@read PlaybackInfoSnapshot.EMPTY
         val currentState = _state.value
 
         fun readStr(name: String): String? =
@@ -687,7 +704,7 @@ class PlayerEngine private constructor() {
         val cacheDuration = readDouble("demuxer-cache-duration")?.takeIf { it >= 0.0 }
             ?: bufferMs.takeIf { it > 0L }?.let { it / 1000.0 }
 
-        return PlaybackInfoSnapshot(
+        PlaybackInfoSnapshot(
             mediaLoaded = mediaLoaded,
             hwdecCurrent = readStr("hwdec-current"),
             videoOutput = readStr("current-vo") ?: voOption,
@@ -709,18 +726,16 @@ class PlayerEngine private constructor() {
         )
     }
 
-    fun releaseSession(sessionId: Long) {
-        synchronized(lifecycleLock) {
-            if (activeSessionId != sessionId) {
-                com.kotlin_livez.app.app.Log.w(
-                    "忽略过期播放器会话释放：session=$sessionId active=$activeSessionId",
-                )
-                return
-            }
-            activeSessionId = null
+    fun releaseSession(sessionId: Long) = lifecycleLock.write {
+        if (activeSessionId != sessionId) {
+            com.kotlin_livez.app.app.Log.w(
+                "忽略过期播放器会话释放：session=$sessionId active=$activeSessionId",
+            )
+            return@write
         }
-        if (!created) return
-        // 先置 false，让并发迟到调用在进入 JNI 前被 ensureReady 拒绝。
+        activeSessionId = null
+        if (!created) return@write
+        // 在写锁保护下置 false 并销毁原生上下文，彻底杜绝并发 JNI 调用与新会话被误毁。
         created = false
         surfaceAttached = false
         MPVLib.removeObserver(observer)

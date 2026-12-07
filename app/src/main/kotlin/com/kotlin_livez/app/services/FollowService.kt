@@ -131,15 +131,22 @@ class FollowService(
         initTimer()
     }
 
-    /** 自动刷新定时器（镜像 Dart initTimer）。 */
+    private var timerJob: kotlinx.coroutines.Job? = null
+
+    /** 自动刷新定时器（镜像 Dart initTimer）：幂等防重复泄漏，且下限钳制 >= 1 分钟防止死循环。 */
     fun initTimer() {
+        timerJob?.cancel()
+        timerJob = null
         if (!appSettings.autoUpdateFollowEnable.value) return
-        scope.launch {
+        timerJob = scope.launch {
             while (isActive) {
                 try {
-                    delay(appSettings.autoUpdateFollowDuration.value * 60_000L)
+                    val minutes = appSettings.autoUpdateFollowDuration.value.coerceAtLeast(1)
+                    delay(minutes * 60_000L)
                     Log.logPrint("关注自动刷新定时器触发")
                     loadData()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w("关注自动刷新定时器异常: $e")
                 }
@@ -678,7 +685,11 @@ class FollowService(
                                 deferredCount = filteredTargets.deferredTargets.size + pendingKeys.size
                             }
                         }
-                        if (refreshScope.includeAllNormals && !isHugeTask) {
+                        val snapshot = synchronized(syncLock) { completed }
+                        val shouldPersistNow = synchronized(syncLock) {
+                            pausedForResume || pendingKeys.isEmpty() || snapshot % 10 == 0
+                        }
+                        if (refreshScope.includeAllNormals && !isHugeTask && shouldPersistNow) {
                             var pendKeysSnapshot: List<String> = emptyList()
                             var okCount = 0
                             var ngCount = 0
@@ -699,7 +710,6 @@ class FollowService(
                                 deferredCount = dfCount,
                             )
                         }
-                        val snapshot = synchronized(syncLock) { completed }
                         if (!isHugeTask || snapshot % 20 == 0 || pendingKeys.isEmpty()) {
                             updateProgress(active = true, done = false)
                         }
@@ -1172,7 +1182,8 @@ class FollowService(
                 snapshot = FollowUserSnapshots.replaceById(snapshot, updated)
             }
             _followList.value = snapshot
-            if (changed) dbService.addFollows(snapshot)
+            // 仅落库发生变更的条目，避免每次批量刷新全表覆写 Room
+            if (changed) dbService.addFollows(pending.values)
             filterData()
         } else if (refreshProgressUi) {
             filterData()
@@ -1210,20 +1221,22 @@ class FollowService(
         deferredCount: Int,
     ) {
         if (!scope.includeAllNormals) return
-        val statePayload = buildJsonObject {
-            put("scopeKey", scope.scopeKey)
-            put("total", total)
-            put("successCount", successCount)
-            put("failedCount", failedCount)
-            put("deferredCount", deferredCount)
-            put("updatedAt", java.time.Instant.now().toString())
+        withContext(Dispatchers.IO) {
+            val statePayload = buildJsonObject {
+                put("scopeKey", scope.scopeKey)
+                put("total", total)
+                put("successCount", successCount)
+                put("failedCount", failedCount)
+                put("deferredCount", deferredCount)
+                put("updatedAt", java.time.Instant.now().toString())
+            }
+            val targetPayload = buildJsonObject {
+                put("orderedKeys", JsonArray(orderedKeys.map { JsonPrimitive(it) }))
+                put("pendingKeys", JsonArray(pendingKeys.map { JsonPrimitive(it) }))
+            }
+            localStorage.setValue(LocalStorageService.kFollowRefreshTaskState, statePayload.toString())
+            localStorage.setValue(LocalStorageService.kFollowRefreshTaskTargets, targetPayload.toString())
         }
-        val targetPayload = buildJsonObject {
-            put("orderedKeys", JsonArray(orderedKeys.map { JsonPrimitive(it) }))
-            put("pendingKeys", JsonArray(pendingKeys.map { JsonPrimitive(it) }))
-        }
-        localStorage.setValue(LocalStorageService.kFollowRefreshTaskState, statePayload.toString())
-        localStorage.setValue(LocalStorageService.kFollowRefreshTaskTargets, targetPayload.toString())
     }
 
     private fun _clearPersistedRefreshTask() {
@@ -1300,9 +1313,11 @@ class FollowService(
      * ================================================================ */
 
     fun filterData() {
-        _followList.value = sortFollowUsers(_followList.value)
-        _liveList.value = sortFollowUsers(_followList.value.filter { it.liveStatus == 2 })
-        _notLiveList.value = sortFollowUsers(_followList.value.filter { it.liveStatus != 2 })
+        val sorted = sortFollowUsers(_followList.value)
+        val (live, notLive) = sorted.partition { it.liveStatus == 2 }
+        _followList.value = sorted
+        _liveList.value = live
+        _notLiveList.value = notLive
         _updatedListEvents.tryEmit(0)
     }
 
@@ -1341,8 +1356,10 @@ class FollowService(
             )
             val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000
             Log.i("文本/文件关注导入完成：${result.logSummary} elapsed=${elapsedMs}ms")
-            filterData()
+            loadFollows(updateStatus = false, forceUpdateStatus = false)
             true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w("关注导入失败: $e")
             false
@@ -1356,6 +1373,8 @@ class FollowService(
     fun onClose() {
         _updateGeneration++
         _updating.value = false
+        timerJob?.cancel()
+        timerJob = null
         _cancelRefreshProgressReset()
         _resetRefreshProgress()
         _eventDebounceJob?.cancel()

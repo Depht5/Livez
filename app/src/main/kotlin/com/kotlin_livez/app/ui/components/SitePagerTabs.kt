@@ -769,7 +769,13 @@ fun SitePagerTabs(
 
         if (blurActive) {
             val surfaceColor = MaterialTheme.colorScheme.surface
-            val glassState = rememberAppGlassBackdropState(backgroundColor = surfaceColor, effect = activeGlass)
+            // 若外层 MainShell 悬浮底栏已提供同档位共享句柄，直接复用并挂在内容体上，避免双层离屏采集
+            val sharedGlass = LocalSharedGlassBackdropState.current?.takeIf { it.effect == activeGlass }
+            val localGlass = rememberAppGlassBackdropState(
+                backgroundColor = surfaceColor,
+                effect = if (sharedGlass != null) AppGlassEffect.Off else activeGlass,
+            )
+            val glassState = sharedGlass ?: localGlass
             val density = LocalDensity.current
             val statusBarTop = if (tabBarStatusBarsPadding) {
                 WindowInsets.statusBars.asPaddingValues().calculateTopPadding()

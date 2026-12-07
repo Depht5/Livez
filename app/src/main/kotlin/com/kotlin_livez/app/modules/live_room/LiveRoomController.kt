@@ -247,18 +247,24 @@ class LiveRoomController(
 
     /** 每轮 load 仅记录一次的首条聊天到达日志标志（loadData 重置）。 */
     private var wsChatLogged = false
+    private var userDropLogged = false
     private var keywordDropLogged = false
     private var dupDropLogged = false
 
     /**
      * 关键词屏蔽列表的预分组缓存（R3.3）：仅在 [AppSettingsController.shieldList] 的**引用**
      * 变化时重算一次，不再每条弹幕各跑两次 `filter`。
-     * - [cachedFullShields]：不含空格的词，按空白分词后**全等**匹配；
+     * - [cachedFullShieldsLower]：不含空格的词（小写 HashSet），O(1) 整词命中；
      * - [cachedPhraseShields]：含空格的短语，按整段文本**子串**匹配。
      */
     private var cachedShieldListRef: Set<String>? = null
-    private var cachedFullShields: List<String> = emptyList()
+    private var cachedFullShieldsLower: Set<String> = emptySet()
     private var cachedPhraseShields: List<String> = emptyList()
+
+    /** 取流/切清晰度最新请求句柄与代际：后发起的请求取消/覆盖前一次，防慢响应覆写新清晰度。 */
+    private var playUrlRequestJob: Job? = null
+    private var playUrlRequestGeneration: Int = 0
+    private var currentLoadJob: Job? = null
 
     /** 临时静音用户（对应 Dart tempMutedUsers） */
     private val _tempMutedUsers = MutableStateFlow<Set<String>>(emptySet())
@@ -322,11 +328,13 @@ class LiveRoomController(
         // 新会话重新计「连续失败」与恢复风暴窗口（对应 Dart 新版 loadData 入口）。
         resetPlaybackRecoveryBookkeeping()
         wsChatLogged = false
+        userDropLogged = false
         keywordDropLogged = false
         dupDropLogged = false
         val targetSite = site ?: return
         val targetRoomId = roomId
-        scope.launch {
+        currentLoadJob?.cancel()
+        currentLoadJob = scope.launch {
             var candidateDanmaku: LiveDanmaku? = null
             var keepCandidate = false
             try {
@@ -440,7 +448,10 @@ class LiveRoomController(
         // 比对 `${siteId}_${roomId}` 判定「当前房间」（高亮 / 置顶）的唯一依据，不同步就会
         // 匹配不到纠偏后的房间。Dart 上游同样不重设 setRoom，故这是 Kotlin 侧有意分叉。
         currentRoom.setRoom(targetSite.liveSite, resolvedRoomId)
-        if (_followed.value) {
+        // 直接查 DB 核实旧 roomId 是否已关注：此前读 _followed.value 会因尚未查库而
+        // 首次进房恒为 false（旧收藏迁不走），或 resetRoom 切房时残留上一房 true 而静默关注未关注房间。
+        val oldFollowed = dbService.getFollowExist("${targetSite.id}_$oldId")
+        if (oldFollowed) {
             dbService.deleteFollow("${targetSite.id}_$oldId")
             dbService.addFollow(
                 FollowUser(
@@ -452,6 +463,7 @@ class LiveRoomController(
                     addTime = System.currentTimeMillis(),
                 ),
             )
+            _followed.value = true
         } else {
             _followed.value = dbService.getFollowExist("${targetSite.id}_$resolvedRoomId")
         }
@@ -499,17 +511,22 @@ class LiveRoomController(
     }
 
     /** 重新读取播放地址（对应 Dart _reloadPlayUrls）。 */
-    private suspend fun reloadPlayUrls(resetLine: Boolean = false, silent: Boolean = false): Boolean {
+    private suspend fun reloadPlayUrls(
+        resetLine: Boolean = false,
+        silent: Boolean = false,
+        expectedPlayUrlGen: Int? = null,
+    ): Boolean {
         val loadGeneration = _loadGeneration
         if (_roomDisposed) return false
         val roomDetail = _detail.value ?: return false
-        if (currentQuality < 0 || currentQuality >= _qualites.value.size) return false
+        val targetQuality = _qualites.value.getOrNull(currentQuality) ?: return false
         val currentSite = site ?: return false
-        _currentQualityInfo.value = _qualites.value[currentQuality].quality
+        _currentQualityInfo.value = targetQuality.quality
         val playUrl = withContext(Dispatchers.IO) {
-            currentSite.liveSite.playUrls(roomDetail, _qualites.value[currentQuality])
+            currentSite.liveSite.playUrls(roomDetail, targetQuality)
         }
         if (!isCurrentLoad(loadGeneration)) return false
+        if (expectedPlayUrlGen != null && expectedPlayUrlGen != playUrlRequestGeneration) return false
         if (playUrl.urls.isEmpty()) {
             if (!silent) Log.d("Toast: 无法读取播放地址")
             return false
@@ -533,14 +550,16 @@ class LiveRoomController(
     /** 获取播放地址（对应 Dart getPlayUrl）。 */
     fun getPlayUrl() {
         val loadGeneration = _loadGeneration
+        val requestGen = ++playUrlRequestGeneration
+        playUrlRequestJob?.cancel()
         _playUrls.value = emptyList()
         _currentLineInfo.value = ""
         currentLineIndex = -1
-        scope.launch {
-            if (!reloadPlayUrls(resetLine = true)) return@launch
-            if (!isCurrentLoad(loadGeneration)) return@launch
+        playUrlRequestJob = scope.launch {
+            if (!reloadPlayUrls(resetLine = true, expectedPlayUrlGen = requestGen)) return@launch
+            if (!isCurrentLoad(loadGeneration) || requestGen != playUrlRequestGeneration) return@launch
             mediaErrorRetryCount = 0
-            initPlaylist()
+            initPlaylistSuspend()
         }
     }
 
@@ -553,66 +572,75 @@ class LiveRoomController(
 
     /** 初始化播放列表并打开（对应 Dart initPlaylist/_openPlaylist）。 */
     fun initPlaylist() {
+        scope.launch {
+            initPlaylistSuspend()
+        }
+    }
+
+    private suspend fun initPlaylistSuspend() {
         val loadGeneration = _loadGeneration
         val currentSite = site ?: return
         val currentRoomId = roomId
-        scope.launch {
-            if (_roomDisposed ||
-                currentLineIndex < 0 ||
-                currentLineIndex >= _playUrls.value.size
-            ) return@launch
+        val targetLineIndex = currentLineIndex
+        val urlsSnapshot = _playUrls.value
+        if (_roomDisposed ||
+            targetLineIndex < 0 ||
+            targetLineIndex >= urlsSnapshot.size
+        ) return
 
-            // 等待旧播放器打开完成（对应 Dart _playerReopeningFuture 等待）
-            while (true) {
-                if (!isCurrentLoad(loadGeneration) ||
-                    currentLineIndex < 0 ||
-                    currentLineIndex >= _playUrls.value.size
-                ) return@launch
-                val reopening = reopeningDeferred
-                if (reopening == null) break
-                try {
-                    reopening.await()
-                } catch (e: Exception) {
-                    Log.e("等待旧播放器打开完成失败: $e")
-                }
+        // 先递增代际，使等待中的旧 initPlaylist 醒来后自动让位给本次请求
+        val mediaGeneration = ++_playbackMediaGeneration
+
+        // 等待旧播放器打开完成（对应 Dart _playerReopeningFuture 等待）
+        while (true) {
+            if (!isCurrentLoad(loadGeneration) || mediaGeneration != _playbackMediaGeneration) {
+                return
             }
-
-            if (!isCurrentLoad(loadGeneration) ||
-                currentLineIndex < 0 ||
-                currentLineIndex >= _playUrls.value.size
-            ) return@launch
-
-            val mediaGeneration = ++_playbackMediaGeneration
-            _currentLineInfo.value = "线路${currentLineIndex + 1}"
-            _errorMsg.value = ""
-
-            var finalUrl = _playUrls.value[currentLineIndex]
-            if (appSettings.playerForceHttps.value) {
-                finalUrl = finalUrl.replace("http://", "https://")
-            }
-
-            val headers = playHeaders
-            Log.i(
-                "准备打开播放器：target=${currentSite.id}/$currentRoomId " +
-                    "quality=${_currentQualityInfo.value} line=${currentLineIndex + 1}/${_playUrls.value.size}",
-            )
-
-            val deferred = CompletableDeferred<Unit>()
-            reopeningDeferred = deferred
+            val reopening = reopeningDeferred
+            if (reopening == null) break
             try {
-                openPlaybackMedia(
-                    url = finalUrl,
-                    headers = headers,
-                    loadGeneration = loadGeneration,
-                    mediaGeneration = mediaGeneration,
-                )
-                // 打开后同步字幕预览（LiveSubtitleService 移植后接入）
-                Log.d("播放链接\n$finalUrl")
-            } finally {
-                if (reopeningDeferred === deferred) {
-                    reopeningDeferred = null
-                    deferred.complete(Unit)
-                }
+                reopening.await()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("等待旧播放器打开完成失败: $e")
+            }
+        }
+
+        if (!isCurrentLoad(loadGeneration) || mediaGeneration != _playbackMediaGeneration) {
+            return
+        }
+        if (targetLineIndex < 0 || targetLineIndex >= _playUrls.value.size) return
+
+        _currentLineInfo.value = "线路${targetLineIndex + 1}"
+        _errorMsg.value = ""
+
+        var finalUrl = _playUrls.value[targetLineIndex]
+        if (appSettings.playerForceHttps.value && finalUrl.startsWith("http://", ignoreCase = true)) {
+            finalUrl = "https://" + finalUrl.substring(7)
+        }
+
+        val headers = playHeaders
+        Log.i(
+            "准备打开播放器：target=${currentSite.id}/$currentRoomId " +
+                "quality=${_currentQualityInfo.value} line=${targetLineIndex + 1}/${_playUrls.value.size}",
+        )
+
+        val deferred = CompletableDeferred<Unit>()
+        reopeningDeferred = deferred
+        try {
+            openPlaybackMedia(
+                url = finalUrl,
+                headers = headers,
+                loadGeneration = loadGeneration,
+                mediaGeneration = mediaGeneration,
+            )
+            // 打开后同步字幕预览（LiveSubtitleService 移植后接入）
+            Log.d("播放链接\n$finalUrl")
+        } finally {
+            if (reopeningDeferred === deferred) {
+                reopeningDeferred = null
+                deferred.complete(Unit)
             }
         }
     }
@@ -669,15 +697,19 @@ class LiveRoomController(
 
     /* ---------- 媒体事件（对应 Dart mediaEnd/mediaError） ---------- */
 
-    /** 订阅播放器事件（UI 层在页面可见时调用；dispose 时自动取消）。 */
+    /** 订阅播放器事件（UI 层在页面可见时调用；幂等，重复调用先取消旧订阅；dispose 时自动取消）。 */
     fun subscribePlayerEvents() {
+        mediaEventSubJobs.forEach { it.cancel() }
+        mediaEventSubJobs.clear()
         val completedJob = scope.launch {
             player.completedEvents.collect { completed ->
                 if (completed) mediaEnd()
             }
         }
         val errorJob = scope.launch {
-            player.errorEvents.collect { error -> mediaError(error) }
+            player.errorEvents.collect { event ->
+                mediaError(event.message, openFailure = event.isOpenFailure)
+            }
         }
         // 随播放状态启停后台保活前台服务（对应 Dart _syncBackgroundPlaybackService）：
         // 用 state.playing 的 distinct 流而非 playingEvents——后者在 paused-for-cache
@@ -768,7 +800,7 @@ class LiveRoomController(
                 throw IllegalStateException("Failed to refresh play urls")
             }
         }
-        initPlaylist()
+        initPlaylistSuspend()
     }
 
     /** 放弃播放：错误态提示「播放失败」，正常结束态判定为已下播（对应 Dart 尾部处理）。 */
@@ -888,14 +920,13 @@ class LiveRoomController(
     }
 
     /** 播放失败（对应 Dart mediaError）。 */
-    fun mediaError(errorText: String) {
+    fun mediaError(errorText: String, openFailure: Boolean = player.lastOpenFailed) {
         val loadGeneration = _loadGeneration
         val mediaGeneration = _playbackMediaGeneration
         if (!isPlaybackEventCurrent(loadGeneration, mediaGeneration)) return
         BackgroundPlayback.stop()
-        // 开流失败（从未出画，见 PlayerEngine.lastOpenFailed）→ 优先换下一条线路：
+        // 开流失败（从未出画，由结构化 PlayerErrorEvent 携带）→ 优先换下一条线路：
         // 本次取流响应里的其它 CDN 通常可用，比重签同一条线路（对单条 CDN 坏掉无效）快得多。
-        val openFailure = player.lastOpenFailed
         scope.launch {
             if (openFailure && switchToNextLineIfAvailable()) return@launch
             if (mediaErrorRetryCount < 2 && !playbackRecoveryStormDetected) {
@@ -1151,7 +1182,10 @@ class LiveRoomController(
             // 顺序（弹幕持续性排查的结论）：过滤判定在前、入列在后——被屏蔽/重复的消息
             // 不得造成列表净缩短或无意义发射。对齐 Dart。
             if (isUserShielded(msg.userName) || isTempMutedUser(msg.userName)) {
-                Log.d("已过滤被屏蔽用户: ${msg.userName}")
+                if (!userDropLogged) {
+                    userDropLogged = true
+                    Log.d("onWSMessage: 已过滤被屏蔽用户（后续同轮不再逐条打印）")
+                }
                 return
             }
             if (isKeywordShielded(msg)) {
@@ -1284,10 +1318,21 @@ class LiveRoomController(
         val shieldList = refreshShieldCacheIfNeeded()
         if (shieldList.isEmpty()) return false
         val text = normalizeMessageText(msg.message)
-        if (cachedFullShields.isNotEmpty()) {
-            val parts = text.split(WS_REGEX).filter { it.isNotEmpty() }
-            if (parts.any { p -> cachedFullShields.any { it.equals(p, ignoreCase = true) } }) {
-                return true
+        if (text.isEmpty()) return false
+        if (cachedFullShieldsLower.isNotEmpty()) {
+            // 单热词快路径（绝大多数弹幕不含空格）：免正则分词与列表分配，直接 O(1) HashSet 命中
+            if (!text.contains(' ')) {
+                if (text.lowercase() in cachedFullShieldsLower) return true
+            } else {
+                var start = 0
+                val len = text.length
+                while (start < len) {
+                    val end = text.indexOf(' ', start).let { if (it < 0) len else it }
+                    if (end > start && text.substring(start, end).lowercase() in cachedFullShieldsLower) {
+                        return true
+                    }
+                    start = end + 1
+                }
             }
         }
         if (cachedPhraseShields.isNotEmpty() && cachedPhraseShields.any { text.contains(it) }) {
@@ -1304,8 +1349,17 @@ class LiveRoomController(
         val rawSet = appSettings.shieldList.value
         if (rawSet !== cachedShieldListRef) {
             cachedShieldListRef = rawSet
-            cachedFullShields = rawSet.filter { !it.contains(" ") }
-            cachedPhraseShields = rawSet.filter { it.contains(" ") }
+            val full = HashSet<String>()
+            val phrases = ArrayList<String>()
+            for (word in rawSet) {
+                if (word.contains(' ')) {
+                    phrases.add(word)
+                } else {
+                    full.add(word.lowercase())
+                }
+            }
+            cachedFullShieldsLower = full
+            cachedPhraseShields = phrases
         }
         return rawSet
     }
@@ -1662,8 +1716,9 @@ class LiveRoomController(
         val roomDetail = _detail.value ?: return null
         val currentSite = site ?: return null
         if (currentQuality < 0 || currentQuality >= _qualites.value.size) return null
+        val targetQuality = _qualites.value.getOrNull(currentQuality) ?: return null
         val playUrl = withContext(Dispatchers.IO) {
-            currentSite.liveSite.playUrls(roomDetail, _qualites.value[currentQuality])
+            currentSite.liveSite.playUrls(roomDetail, targetQuality)
         }
         if (playUrl.urls.isEmpty()) {
             Log.d("Toast: 无法读取播放地址")
@@ -1676,6 +1731,7 @@ class LiveRoomController(
     /* ---------- 房间切换（对应 Dart resetRoom） ---------- */
 
     fun resetRoom(newSite: Site, newRoomId: String) {
+        if (_roomDisposed) return
         Log.d("resetRoom: ${newSite.id}/$newRoomId")
         val currentSite = site
         if (currentSite == newSite && roomId == newRoomId) return
@@ -1690,13 +1746,39 @@ class LiveRoomController(
                 var targetSite = newSite
                 var targetRoomId = newRoomId
                 while (true) {
+                    if (_roomDisposed) break
                     site = targetSite
                     _rxSite.value = targetSite
                     _rxRoomId.value = targetRoomId
                     currentRoom.setRoom(targetSite.liveSite, targetRoomId)
-                    _roomDisposed = false
                     _loadGeneration += 1
+                    playUrlRequestJob?.cancel()
+                    playUrlRequestJob = null
+                    playUrlRequestGeneration += 1
+                    currentLoadJob?.cancel()
+                    currentLoadJob = null
                     clearTempMutedUsers()
+
+                    // 复位上一房间的播放/线路/元数据状态，防止旧房错误计数、旧关注态或旧流地址泄漏到新房
+                    failedLineHosts.clear()
+                    openFailureSwitches = 0
+                    mediaErrorRetryCount = 0
+                    reSignCycles = 0
+                    _playbackRecoveryTimes.clear()
+                    _detail.value = null
+                    _liveStatus.value = false
+                    _followed.value = false
+                    _online.value = 0
+                    _loadError.value = false
+                    _error.value = null
+                    _errorMsg.value = ""
+                    _qualites.value = emptyList()
+                    _playUrls.value = emptyList()
+                    playHeaders = emptyMap()
+                    currentQuality = -1
+                    currentLineIndex = -1
+                    _currentQualityInfo.value = ""
+                    _currentLineInfo.value = ""
 
                     cancelRoomBoundJobs()
                     liveDanmaku?.also {

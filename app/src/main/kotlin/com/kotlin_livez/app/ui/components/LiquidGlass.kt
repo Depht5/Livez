@@ -5,6 +5,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -77,6 +78,24 @@ class AppGlassBackdropState(
 ) {
     val isActive: Boolean get() = effect != AppGlassEffect.Off
 }
+
+/**
+ * 由外层壳层（如 MainShell 悬浮底栏）下发的共享玻璃背景句柄：
+ * 内层一级页（首页/关注/分类）检测到非空且档位一致时，直接把该句柄挂到自己的滚动体上，
+ * 与外层悬浮底栏共用同一份离屏采集源（避免双层全屏 appGlassSource 重复录制）。
+ */
+val LocalSharedGlassBackdropState = compositionLocalOf<AppGlassBackdropState?> { null }
+
+/** 子页面顶栏毛玻璃渐进衰减常量：避免重组期重复构造 Brush 与 HazeProgressive 实例。 */
+private val TopBarFadeProgressive = HazeProgressive.Brush(
+    Brush.verticalGradient(
+        0.0f to Color.Black,
+        0.62f to Color.Black,
+        0.84f to Color.Black.copy(alpha = 0.52f),
+        0.94f to Color.Black.copy(alpha = 0.18f),
+        1.0f to Color.Transparent,
+    ),
+)
 
 /**
  * 解析当前环境实际生效的玻璃档位：
@@ -161,21 +180,15 @@ fun Modifier.appGlassSurface(
 
         AppGlassEffect.Frosted -> {
             val haze = state.hazeState ?: return this
-            val style = frostedHazeStyle(role = role, baseColor = resolvedBase, isDark = isDark)
+            val style = remember(role, resolvedBase, isDark) {
+                frostedHazeStyle(role = role, baseColor = resolvedBase, isDark = isDark)
+            }
             val isTopStrip = role == AppGlassRole.TopBar || role == AppGlassRole.TopBarFade
             val clipped = if (isTopStrip) this else this.clip(shape)
             if (role == AppGlassRole.TopBarFade) {
                 clipped.hazeEffect(state = haze, style = style) {
                     // 子页面顶栏毛玻璃渐进衰减：状态栏与标题区保持满强度，底缘延展带平滑消融到 0
-                    progressive = HazeProgressive.Brush(
-                        Brush.verticalGradient(
-                            0.0f to Color.Black,
-                            0.62f to Color.Black,
-                            0.84f to Color.Black.copy(alpha = 0.52f),
-                            0.94f to Color.Black.copy(alpha = 0.18f),
-                            1.0f to Color.Transparent,
-                        ),
-                    )
+                    progressive = TopBarFadeProgressive
                 }
             } else {
                 clipped.hazeEffect(state = haze, style = style)

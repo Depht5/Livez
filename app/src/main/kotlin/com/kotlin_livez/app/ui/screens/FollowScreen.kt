@@ -165,8 +165,8 @@ fun FollowScreen(
     // 取消关注确认框目标（长按行置位）；另保留快照供 Miuix 退场弹性动画期间保持文案完整
     var pendingUnfollow by remember { mutableStateOf<FollowUser?>(null) }
     var lastUnfollowTarget by remember { mutableStateOf<FollowUser?>(null) }
-    if (pendingUnfollow != null) {
-        lastUnfollowTarget = pendingUnfollow
+    androidx.compose.runtime.SideEffect {
+        if (pendingUnfollow != null) lastUnfollowTarget = pendingUnfollow
     }
 
     // 分组选项为控制器计算属性（**不得**在 controller 侧缓存——那会把按 followList 推导出的
@@ -289,7 +289,14 @@ fun FollowScreen(
     }
 
     if (glassActive) {
-        val glassState = rememberAppGlassBackdropState(backgroundColor = surfaceColor, effect = activeGlass)
+        // 若外层 MainShell 悬浮底栏已提供同档位共享句柄，直接复用并挂在列表体上，避免双层离屏采集
+        val sharedGlass = com.kotlin_livez.app.ui.components.LocalSharedGlassBackdropState.current
+            ?.takeIf { it.effect == activeGlass }
+        val localGlass = rememberAppGlassBackdropState(
+            backgroundColor = surfaceColor,
+            effect = if (sharedGlass != null) AppGlassEffect.Off else activeGlass,
+        )
+        val glassState = sharedGlass ?: localGlass
         val density = LocalDensity.current
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         var topBarHeightDp by remember(statusBarTop) {
@@ -498,8 +505,8 @@ private fun RefreshProgressSection(followService: FollowService) {
     // progress.active 已为 false，若直接读当前值，卡片内容会在收缩过程中瞬间清空
     // （stage 变空串、计数归零）。快照在组合期写入（幂等），退场期始终有内容可渲染。
     var lastActive by remember { mutableStateOf<FollowRefreshProgress?>(null) }
-    if (progress.active) {
-        lastActive = progress
+    androidx.compose.runtime.SideEffect {
+        if (progress.active) lastActive = progress
     }
     val display = if (progress.active) progress else lastActive
 

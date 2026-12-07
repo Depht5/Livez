@@ -77,10 +77,12 @@ fun ParseScreen(modifier: Modifier = Modifier) {
     var busyAction by remember { mutableStateOf<String?>(null) }
     var qualityPicker by remember { mutableStateOf<QualityPicker?>(null) }
     var lastQualityPicker by remember { mutableStateOf<QualityPicker?>(null) }
-    if (qualityPicker != null) lastQualityPicker = qualityPicker
     var linePicker by remember { mutableStateOf<LinePicker?>(null) }
     var lastLinePicker by remember { mutableStateOf<LinePicker?>(null) }
-    if (linePicker != null) lastLinePicker = linePicker
+    androidx.compose.runtime.SideEffect {
+        if (qualityPicker != null) lastQualityPicker = qualityPicker
+        if (linePicker != null) lastLinePicker = linePicker
+    }
 
     fun copyToClipboard(url: String) {
         val clipboard = context.getSystemService(ClipboardManager::class.java)

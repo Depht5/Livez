@@ -78,8 +78,8 @@ fun AboutScreen(onBack: () -> Unit = { Router.back() }) {
     var showChannelSheet by remember { mutableStateOf(false) }
     var failureMessage by remember { mutableStateOf<String?>(null) }
     var lastFailureMessage by remember { mutableStateOf("") }
-    if (failureMessage != null) {
-        lastFailureMessage = failureMessage.orEmpty()
+    androidx.compose.runtime.SideEffect {
+        if (failureMessage != null) lastFailureMessage = failureMessage.orEmpty()
     }
     // 只有「用户点按钮」触发的检查才回吐结果；冷启动静默检查失败不打扰本页
     var awaitingManualResult by remember { mutableStateOf(false) }

@@ -157,6 +157,7 @@ import com.kotlin_livez.app.ui.nav.clearSharedRoomIfMatch
 import com.kotlin_livez.app.ui.nav.activeSharedRoomSeed
 import com.kotlin_livez.app.ui.nav.liveRoomPairKey
 import com.kotlin_livez.app.ui.nav.LocalNavAnimatedVisibilityScope
+import com.kotlin_livez.app.ui.theme.AppGlassEffect
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.CustomIcons
 import com.kotlin_livez.app.ui.theme.LocalAppDarkTheme
@@ -500,10 +501,11 @@ fun LiveRoomScreen(
         // 先恢复进入前的刷新率：退场的 280ms 一镜到底动画也要跑满原生高刷
         restoreWindowRefreshRate()
         // 退出发生在 pop 之前，此处可以确定性地完整释放当前会话；onDispose 仍作为
-        // 非常规出栈路径的兜底，且 controller/videoView 的 dispose 均已幂等。
+        // 非常规出栈路径的兜底，且 controller/videoView/danmakuOverlay 的销毁均已幂等。
         runCatching { PlayerEngine.instance.stop() }
         controller.dispose()
         videoView.destroy()
+        danmakuOverlay.release()
         videoView.visibility = View.GONE
         danmakuOverlay.visibility = View.GONE
         coroutineScope.launch {
@@ -541,13 +543,14 @@ fun LiveRoomScreen(
     // 此处负责非常规出栈兜底，两个释放入口均为幂等操作。
     // 注意：初始化被移到下方 `LaunchedEffect(..., enterTransitionDone)`（task 10-21 R4），
     // 这里只保留销毁；未初始化就被销毁的场景（转场 280ms 内立刻返回）必须安全幂等。
-    DisposableEffect(controller, videoView) {
+    DisposableEffect(controller, videoView, danmakuOverlay) {
         onDispose {
             if (ServiceContainer.activeLiveRoom === controller) {
                 ServiceContainer.activeLiveRoom = null
             }
             controller.dispose()
             videoView.destroy()
+            danmakuOverlay.release()
         }
     }
 
@@ -608,23 +611,25 @@ fun LiveRoomScreen(
     val errorMsg by controller.errorMsg.collectAsStateWithLifecycle()
     // 聊天消息列表（高频：100ms 批次）不在此订阅：下沉到聊天 Tab 内的 ChatTabSection
     // （task 10-20 R3.2）——全屏模式或非聊天 Tab 时 0 订阅、0 重组、0 滚动唤醒。
-    val superChats by controller.superChats.collectAsStateWithLifecycle()
+    // SC 列表与关注列表同理下沉到 SuperChatTabContent / FollowTabContent，避免后台关注刷新或
+    // SC 轮询带动整页 LiveRoomScreen 重组。
     val qualites by controller.qualites.collectAsStateWithLifecycle()
     val qualityName by controller.currentQualityInfo.collectAsStateWithLifecycle()
     val lineName by controller.currentLineInfo.collectAsStateWithLifecycle()
     // 直播时长（1Hz）不在此订阅：下沉到 PlayerControlsOverlay（控制层可见时才收集），
     // 否则隐藏期每秒一次的重组会带上整页（task 10-17-ui-power-and-recomposition-governance）。
     val danmuEnable by ServiceContainer.appSettings.danmuEnable.collectAsStateWithLifecycle()
-    val followLive by ServiceContainer.followService.liveList.collectAsStateWithLifecycle()
-    val followNotLive by ServiceContainer.followService.notLiveList.collectAsStateWithLifecycle()
     // 播放状态（▶/⏸ 图标）
     val playerState by PlayerEngine.instance.state.collectAsStateWithLifecycle()
-    // 「当前所在房间」数据源（关注 Tab 的高亮判定）：必须读控制器 rxSite/rxRoomId 而**不是**
-    // 路由参数 —— 直播间内换房走 `controller.resetRoom`（关注 Tab 点击、自动换台），
-    // 不改变本页路由的 siteId/roomId；rxSite/rxRoomId 在 create/resetRoom 两处同步更新
-    //（`_rxSite`/`_rxRoomId`，同样喂给 CurrentRoomService）。首帧兜底用路由参数避免闪一下无高亮。
+    // 「当前所在房间」数据源（信息区平台标识 / Tab 集合 / 关注 Tab 高亮 / 弹幕延迟站点）：
+    // 必须读控制器 rxSite/rxRoomId 而**不是**固定路由参数 —— 直播间内跨平台换房走
+    // `controller.resetRoom` 时路由参数不变，rxSite/rxRoomId 同步更新；首帧兜底用路由参数。
     val rxSite by controller.rxSite.collectAsStateWithLifecycle()
     val rxRoomId by controller.rxRoomId.collectAsStateWithLifecycle()
+    val currentSite = rxSite ?: site
+    LaunchedEffect(danmakuOverlay, currentSite.id) {
+        danmakuOverlay.siteId = currentSite.id
+    }
 
     // 转场种子回退（task 10-21-tablet-shared-element-transition-fluency R5）：
     // 仅当控制器仍停留在**路由初始房间**时使用（房内换台后 rxRoomId/rxSite 变化，不再误用旧种子）。
@@ -845,6 +850,9 @@ fun LiveRoomScreen(
             }
         }
     }
+    DisposableEffect(volumeSetThrottle) {
+        onDispose { volumeSetThrottle.cancel() }
+    }
 
     /**
      * 手势判定（替代已删除的手写 GestureRouter，改用 Compose 内建检测器）：
@@ -903,9 +911,9 @@ fun LiveRoomScreen(
                         (startBrightness01 + moveRatio).coerceIn(0f, 1f)
                     }
                     val activity = context as? Activity ?: return@detectVerticalDragGestures
-                    val attributes = activity.window.attributes
-                    attributes.screenBrightness = seekB
-                    activity.window.attributes = attributes
+                    val attrs = activity.window.attributes
+                    attrs.screenBrightness = seekB
+                    activity.window.attributes = attrs
                     // 亮度 = 左半屏（图标 + 进度条 + 百分比，对齐 design §2）
                     showAdjustHint(
                         AdjustHintState(
@@ -958,13 +966,12 @@ fun LiveRoomScreen(
 
     /* ---------- 标签集合（无条件声明：进出全屏不丢选中态与聊天滚动位置）---------- */
 
-    val tabs = remember(siteId) { buildTabEntries(siteId) }
-    var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
-    // 下标夹取后再交给 TabRow/指示器/选中判定，避免切站或状态恢复导致越界。
-    val safeTabIndex = selectedTabIndex.coerceIn(0, tabs.lastIndex.coerceAtLeast(0))
-    // 内容分支同样用夹取后的下标：否则 selectedTabIndex 越界时 selectedKey 为 null，
-    // 下面的 `when (selectedKey)` **没有 else 分支** ⇒ 指示器/高亮落在最后一项、
-    // 内容区却整片空白。夹取后内容与高亮始终指向同一个 Tab。
+    val tabs = remember(currentSite.id) { buildTabEntries(currentSite.id) }
+    // 按逻辑 Tab key 记忆选中态（而非整数下标）：在「关注」Tab 跨平台切换主播
+    // （例如 B 站 4 个 Tab 切到斗鱼 3 个 Tab）时，按 key 定位仍停留在「关注」Tab，
+    // 不会因 SC/头条 Tab 增减而偏移到「设置」或「SC」；仅当原 key 不存在时回落到「聊天」。
+    var selectedTabKey by rememberSaveable { mutableStateOf(TAB_KEY_CHAT) }
+    val safeTabIndex = tabs.indexOfFirst { it.key == selectedTabKey }.let { if (it >= 0) it else 0 }
     val selectedKey = tabs.getOrNull(safeTabIndex)?.key
     // 聊天列表滚动状态提升到页面级：切走再切回聊天 Tab 位置不丢（对齐原 RecyclerView 复用）
     val chatListState = rememberLazyListState()
@@ -974,41 +981,37 @@ fun LiveRoomScreen(
     // 原项目机制：跟随 = 每条消息 postFrame jumpTo(maxScrollExtent)，唯一守卫是
     // disableAutoScroll（**用户意图标志**——scrollListener 仅在「用户上滑离底」置 true、
     // 「贴底」置 false；程序化滚动不影响它；列表当前位置不参与门控）。
-    // task 10-20 R3.2 起：意图标志的**唯一事实源**是 controller.disableAutoScroll——
-    // 页面级只写（拖动/贴底检测）不读，读取方（「↓ 回到底部」胶囊 + 自动滚底 effect）
-    // 全在 ChatTabSection 内。这样全屏 / 非聊天 Tab 下既无订阅也无重组。
-    var chatUserDragging by remember { mutableStateOf(false) }
-    // 贴底判定（供拖动检测与调试共用；留 1 条容差）
-    val chatAtBottom by remember(chatListState) {
-        derivedStateOf {
-            val layoutInfo = chatListState.layoutInfo
-            val last = layoutInfo.visibleItemsInfo.lastOrNull()
-                ?: return@derivedStateOf true
-            last.index >= layoutInfo.totalItemsCount - 2 &&
-                last.offset + last.size <= layoutInfo.viewportEndOffset + 4
-        }
-    }
-    // 用户拖动检测：DragInteraction 仅来自用户触摸，requestScrollToItem 等程序化滚动
-    // 不会产生——跟随自身不会误触发暂停
-    LaunchedEffect(chatListState) {
-        chatListState.interactionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is DragInteraction.Start -> chatUserDragging = true
-                is DragInteraction.Stop, is DragInteraction.Cancel -> chatUserDragging = false
-                else -> {}
+    // 使用 snapshotFlow 在协程内观测拖动与贴底状态，不在根 Composable 读 State 值，
+    // 避免每次拖动开始/结束或贴底翻转触发整个 2400 行 LiveRoomScreen 根级重组。
+    LaunchedEffect(chatListState, controller) {
+        val dragging = kotlinx.coroutines.flow.MutableStateFlow(false)
+        fun updateFollowIntent(isDragging: Boolean, atBottom: Boolean) {
+            if (atBottom) {
+                if (controller.disableAutoScroll.value) Log.d("聊天跟随恢复（贴底）")
+                controller.setDisableAutoScroll(false)
+            } else if (isDragging) {
+                if (!controller.disableAutoScroll.value) Log.d("聊天跟随暂停（用户上滑离底）")
+                controller.setDisableAutoScroll(true)
             }
         }
-    }
-    // 对齐原 scrollListener：拖动中离底 → 暂停跟随；贴底 → 恢复跟随。
-    // 写控制器而非本地 state：StateFlow 同值不发射，重复置位无副作用。
-    LaunchedEffect(chatUserDragging, chatAtBottom) {
-        if (chatAtBottom) {
-            if (controller.disableAutoScroll.value) Log.d("聊天跟随恢复（贴底）")
-            controller.setDisableAutoScroll(false)
-        } else if (chatUserDragging) {
-            if (!controller.disableAutoScroll.value) Log.d("聊天跟随暂停（用户上滑离底）")
-            controller.setDisableAutoScroll(true)
+        launch {
+            chatListState.interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is DragInteraction.Start -> {
+                        dragging.value = true
+                        updateFollowIntent(true, isChatListAtBottom(chatListState))
+                    }
+                    is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                        dragging.value = false
+                    }
+                    else -> {}
+                }
+            }
         }
+        snapshotFlow { isChatListAtBottom(chatListState) }
+            .collect { atBottom ->
+                updateFollowIntent(dragging.value, atBottom)
+            }
     }
 
     /* ---------- 布局：LinearLayout(VERTICAL) 等价 Column ---------- */
@@ -1352,14 +1355,18 @@ fun LiveRoomScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // 平台行：图标 + 平台名
+                    // 平台行：图标 + 平台名（跟随当前房间 rxSite，跨平台换房即时更新）
                     Image(
-                        painter = painterResource(site.logoRes),
+                        painter = painterResource(currentSite.logoRes),
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.size(4.dp))
-                    Text(text = site.name, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = currentSite.name,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             // 关注按钮（task follow-tab-and-room-follow）：未关注 = 灰色空心爱心
@@ -1456,7 +1463,7 @@ fun LiveRoomScreen(
             tabs.forEachIndexed { index, tab ->
                 Tab(
                     selected = safeTabIndex == index,
-                    onClick = { selectedTabIndex = index },
+                    onClick = { selectedTabKey = tab.key },
                     text = {
                         Text(
                             text = tab.label,
@@ -1478,11 +1485,11 @@ fun LiveRoomScreen(
                     listState = chatListState,
                     onLongPressMessage = { msg -> selectedChatMessage = msg },
                 )
-                TAB_KEY_SUPER_CHAT -> SuperChatTabContent(superChats)
+                TAB_KEY_SUPER_CHAT -> SuperChatTabContent(controller)
                 TAB_KEY_FOLLOW -> FollowTabContent(
-                    items = followLive + followNotLive,
+                    followService = ServiceContainer.followService,
                     // 当前房间取控制器状态（随 resetRoom 换房更新），路由参数仅作首帧兜底
-                    currentSiteId = rxSite?.id ?: siteId,
+                    currentSiteId = currentSite.id,
                     currentRoomId = rxRoomId.ifEmpty { roomId },
                     onOpenRoom = { follow ->
                         val target = Sites.allSites[follow.siteId] ?: return@FollowTabContent
@@ -1832,6 +1839,21 @@ private class VolumeSetThrottle(
         apply(level)
         mainHandler.postDelayed(tailRunnable, delayMs)
     }
+
+    /** 离场清理：取消主线程延迟尾调，避免页面销毁后仍回调系统音量接口或持有宿主上下文。 */
+    fun cancel() {
+        mainHandler.removeCallbacks(tailRunnable)
+        pending = null
+        busy = false
+    }
+}
+
+/** 聊天列表是否处于贴底态（留 1 条与 4px 容差）。 */
+private fun isChatListAtBottom(listState: LazyListState): Boolean {
+    val layoutInfo = listState.layoutInfo
+    val last = layoutInfo.visibleItemsInfo.lastOrNull() ?: return true
+    return last.index >= layoutInfo.totalItemsCount - 2 &&
+        last.offset + last.size <= layoutInfo.viewportEndOffset + 4
 }
 
 /**
@@ -1972,9 +1994,19 @@ private fun ChatTabContent(
         message = MaterialTheme.colorScheme.onSurface,
     )
     val chatSurfaceColor = MaterialTheme.colorScheme.surface
+    // 「回到底部」胶囊 99% 时间隐藏：用 MutableTransitionState 追踪进/退场全周期，
+    // 仅在胶囊可见或动画期激活离屏玻璃采集，其余时间切 Off 避免每 100ms 聊天批次空跑离屏模糊。
+    val jumpPillTransition = remember {
+        androidx.compose.animation.core.MutableTransitionState(showJumpToBottom)
+    }
+    androidx.compose.runtime.SideEffect {
+        jumpPillTransition.targetState = showJumpToBottom
+    }
+    val jumpPillActive = jumpPillTransition.currentState || jumpPillTransition.targetState
+    val activeGlass = resolveActiveGlassEffect()
     val chatGlassState = rememberAppGlassBackdropState(
         backgroundColor = chatSurfaceColor,
-        effect = resolveActiveGlassEffect(),
+        effect = if (jumpPillActive) activeGlass else AppGlassEffect.Off,
     )
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -2051,7 +2083,7 @@ private fun ChatTabContent(
         // AnimatedVisibility 整块跳过组合（ui-compose 条目 29 §1 的组合门契约）。
         // 全限定调用：本文件未 import 顶层 AnimatedVisibility（既有惯例，勿改成 import）。
         androidx.compose.animation.AnimatedVisibility(
-            visible = showJumpToBottom,
+            visibleState = jumpPillTransition,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -2155,13 +2187,25 @@ private fun buildMessageText(item: LiveMessage, colors: ChatMessageColors) = bui
  * 无数据时居中提示「暂无醒目留言」。
  */
 @Composable
-private fun SuperChatTabContent(items: List<LiveSuperChatMessage>) {
+private fun SuperChatTabContent(controller: LiveRoomController) {
+    val items by controller.superChats.collectAsStateWithLifecycle()
     if (items.isEmpty()) {
         EmptyHint(text = "暂无醒目留言")
         return
     }
+    val itemKeys = remember(items) {
+        val seen = HashMap<String, Int>(items.size)
+        items.map { item ->
+            val base = item.id?.takeIf { it.isNotEmpty() }
+                ?: "${item.userName}_${item.startTime.toEpochMilli()}_${item.price}"
+            val times = seen.getOrDefault(base, 0)
+            seen[base] = times + 1
+            if (times == 0) base else "$base#$times"
+        }
+    }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(items) { item ->
+        items(items.size, key = { itemKeys[it] }) { index ->
+            val item = items[index]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2228,13 +2272,26 @@ private fun SuperChatTabContent(items: List<LiveSuperChatMessage>) {
  */
 @Composable
 private fun FollowTabContent(
-    items: List<FollowUser>,
+    followService: com.kotlin_livez.app.services.FollowService,
     currentSiteId: String,
     currentRoomId: String,
     onOpenRoom: (FollowUser) -> Unit,
 ) {
+    val followLive by followService.liveList.collectAsStateWithLifecycle()
+    val followNotLive by followService.notLiveList.collectAsStateWithLifecycle()
+    val items = remember(followLive, followNotLive) {
+        val merged = ArrayList<FollowUser>(followLive.size + followNotLive.size)
+        val seen = HashSet<String>(followLive.size + followNotLive.size)
+        for (user in followLive) {
+            if (seen.add(user.id)) merged.add(user)
+        }
+        for (user in followNotLive) {
+            if (seen.add(user.id)) merged.add(user)
+        }
+        merged
+    }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(items) { item ->
+        items(items, key = { it.id }) { item ->
             val siteName = Sites.allSites[item.siteId]?.name ?: item.siteId
             val sub = if (item.roomTitle.isEmpty()) siteName else "$siteName · ${item.roomTitle}"
             val isCurrentRoom = item.siteId == currentSiteId && item.roomId == currentRoomId

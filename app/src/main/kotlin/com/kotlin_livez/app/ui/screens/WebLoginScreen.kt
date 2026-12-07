@@ -80,7 +80,8 @@ fun WebLoginScreen(
     // WRAP_CONTENT，而 WebView 在 WRAP_CONTENT 下会启用 Chromium 的 forceZeroLayoutHeight，
     // 导致页面内 CSS `100vh` 的基准恒为 0（见文件末尾 injectBiliViewportHeightFix 与 spec 条目 41）。
     val context = LocalContext.current
-    val webView = remember {
+    val latestOnBack by androidx.compose.runtime.rememberUpdatedState(onBack)
+    val webView = remember(siteId) {
         WebView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -90,23 +91,23 @@ fun WebLoginScreen(
     }
 
     // 按站点创建控制器并接线（对齐现版 onCreate 的 when 分支）
-    val biliController = remember(siteId) {
+    val biliController = remember(siteId, webView) {
         if (siteId == "bilibili") {
             BiliBiliWebLoginController().apply {
                 this.webView = webView
                 onToast = { Router.toast(it) }
-                onExit = { onBack() }
+                onExit = { latestOnBack() }
             }
         } else {
             null
         }
     }
-    val douyinController = remember(siteId) {
+    val douyinController = remember(siteId, webView) {
         if (siteId == "douyin") {
             DouyinWebLoginController().apply {
                 this.webView = webView
                 onToast = { Router.toast(it) }
-                onExit = { onBack() }
+                onExit = { latestOnBack() }
             }
         } else {
             null
@@ -119,6 +120,10 @@ fun WebLoginScreen(
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.cacheMode = WebSettings.LOAD_DEFAULT
+        // 安全加固：禁止 WebView 访问本地 file:// 与 content://，禁止 HTTPS 登录页混入明文 HTTP 子资源
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         // 抖音需要桌面 UA 才能出网页登录态（照搬现版）
         if (douyinController != null) {
             settings.userAgentString = douyinController.userAgent
@@ -136,19 +141,23 @@ fun WebLoginScreen(
 
             /**
              * 首帧可见即注入视口高度修复：B 站登录页协议行是绝对定位，晚注入会先看到
-             * "协议行压在登录按钮上"再跳到底部（闪烁）。抖音不注入。
+             * "协议行压在登录按钮上"再跳到底部（闪烁）。仅限 passport.bilibili.com 生效。
              */
             override fun onPageCommitVisible(view: WebView?, url: String?) {
-                if (biliController != null) injectBiliViewportHeightFix(view)
+                if (biliController != null && isBiliLoginUrl(url)) {
+                    injectBiliViewportHeightFix(view)
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 // 兜底收起进度条：部分页面 onProgressChanged 到不了 100
                 progress = 100
-                // 文档解析完成后再注入一次（head 可能被页面脚本重建）；抖音不注入
-                if (biliController != null) injectBiliViewportHeightFix(view)
+                // 文档解析完成后再注入一次（head 可能被页面脚本重建）；仅限 B 站登录页
+                if (biliController != null && isBiliLoginUrl(url)) {
+                    injectBiliViewportHeightFix(view)
+                }
                 biliController?.onLoadStop(url)
-                douyinController?.onLoadStop()
+                douyinController?.onLoadStop(url)
             }
 
             override fun onReceivedError(
@@ -162,7 +171,7 @@ fun WebLoginScreen(
 
             /**
              * 登录完成判定：B 站命中 m/www.bilibili.com 即保存并取消导航；
-             * 其余非 http(s) 的 scheme 一律拦下（否则 WebView 会显示「网页无法打开」）。
+             * 登录流程仅允许 https 导航，拦下 http 与自定义 scheme（防止降级或「网页无法打开」）。
              */
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
@@ -170,7 +179,7 @@ fun WebLoginScreen(
             ): Boolean {
                 val uri = request?.url ?: return false
                 val scheme = uri.scheme?.lowercase()
-                if (scheme != "http" && scheme != "https") return true
+                if (scheme != "https") return true
                 return biliController?.shouldInterceptNavigation(uri.host) == true
             }
         }
@@ -183,7 +192,7 @@ fun WebLoginScreen(
         var lastFixHeight = 0
         val viewportFixListener = if (biliController != null) {
             View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-                if (v.height > 0 && v.height != lastFixHeight) {
+                if (v.height > 0 && v.height != lastFixHeight && isBiliLoginUrl(webView.url)) {
                     lastFixHeight = v.height
                     injectBiliViewportHeightFix(webView)
                 }
@@ -194,8 +203,13 @@ fun WebLoginScreen(
 
         onDispose {
             viewportFixListener?.let { webView.removeOnLayoutChangeListener(it) }
-            // 对齐原 onDestroy 的 webView.destroy()；
-            // 控制器持有的 webView 引用一并失效
+            biliController?.dispose()
+            douyinController?.dispose()
+            webView.stopLoading()
+            webView.webChromeClient = null
+            webView.webViewClient = WebViewClient()
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.removeAllViews()
             webView.destroy()
         }
     }
@@ -246,6 +260,12 @@ fun WebLoginScreen(
  *
  * 仅 B 站（`siteId == "bilibili"`）调用；抖音登录页不注入。
  */
+private fun isBiliLoginUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return false
+    return host == "passport.bilibili.com"
+}
+
 private fun injectBiliViewportHeightFix(view: WebView?) {
     if (view == null) return
     val density = view.resources.displayMetrics.density

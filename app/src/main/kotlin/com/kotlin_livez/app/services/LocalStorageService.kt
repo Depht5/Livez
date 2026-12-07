@@ -5,13 +5,18 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.kotlin_livez.app.app.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -171,11 +176,65 @@ class LocalStorageService(private val appContext: Context) {
     private val Context.shieldStore: DataStore<Preferences> by preferencesDataStore("DanmuShield")
     private val Context.shieldPresetStore: DataStore<Preferences> by preferencesDataStore("DanmuShieldPreset")
 
-    /** 对应 Dart getValue<T>（Hive 同步 get）：按默认值类型路由 DataStore key。 */
+    /**
+     * 带内存快照缓存 + 串行合并异步落盘的 DataStore 包装：
+     * - 读操作直接命中内存 `@Volatile` Preferences（$O(1)$，零主线程 `runBlocking` 磁盘阻塞）；
+     * - 写操作同步更新内存快照保证立即可见，并通过 CONFLATED 通道在单线程 IO 队列合并落盘，
+     *   消除滑条拖动、关注刷新与批量屏蔽导入导致的数百次主线程 fsync 风暴。
+     */
+    private class CachedPreferencesStore(
+        private val name: String,
+        private val store: DataStore<Preferences>,
+    ) {
+        private val lock = Any()
+        @Volatile
+        private var cache: Preferences? = null
+        private val persistSignal = Channel<Unit>(Channel.CONFLATED)
+        private val writeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+        init {
+            writeScope.launch {
+                for (signal in persistSignal) {
+                    val target = synchronized(lock) { cache } ?: continue
+                    runCatching {
+                        store.updateData { target }
+                    }.onFailure { e ->
+                        Log.e("LocalStorageService[$name] 异步落盘失败: $e")
+                    }
+                }
+            }
+        }
+
+        fun snapshot(): Preferences {
+            cache?.let { return it }
+            return synchronized(lock) {
+                cache?.let { return it }
+                val loaded = runBlocking(Dispatchers.IO) { store.data.first() }
+                cache = loaded
+                loaded
+            }
+        }
+
+        fun mutate(transform: (MutablePreferences) -> Unit) {
+            synchronized(lock) {
+                val base = cache ?: runBlocking(Dispatchers.IO) { store.data.first() }
+                val mutable = base.toMutablePreferences()
+                transform(mutable)
+                cache = mutable.toPreferences()
+            }
+            persistSignal.trySend(Unit)
+        }
+    }
+
+    private val settingsCache by lazy { CachedPreferencesStore("LocalStorage", appContext.settingsStore) }
+    private val shieldCache by lazy { CachedPreferencesStore("DanmuShield", appContext.shieldStore) }
+    private val shieldPresetCache by lazy { CachedPreferencesStore("DanmuShieldPreset", appContext.shieldPresetStore) }
+
+    /** 对应 Dart getValue<T>（Hive 同步 get）：按默认值类型路由内存快照。 */
     @Suppress("UNCHECKED_CAST")
     fun <T> getValue(key: String, defaultValue: T): T {
         return try {
-            val prefs = runBlocking { appContext.settingsStore.data.first() }
+            val prefs = settingsCache.snapshot()
             when (defaultValue) {
                 is Int -> (prefs[intPreferencesKey(key)] ?: defaultValue) as T
                 is Long -> (prefs[longPreferencesKey(key)] ?: defaultValue) as T
@@ -189,10 +248,140 @@ class LocalStorageService(private val appContext: Context) {
         }
     }
 
-    /** 对应 Dart setValue<T>（Hive put）：按值类型写入（同步等待落盘）。 */
+    /** 对应 Dart setValue<T>（Hive put）：按值类型更新内存快照并异步落盘。 */
     fun setValue(key: String, value: Any) {
-        runBlocking {
-            appContext.settingsStore.edit { prefs ->
+        settingsCache.mutate { prefs ->
+            when (value) {
+                is Int -> prefs[intPreferencesKey(key)] = value
+                is Long -> prefs[longPreferencesKey(key)] = value
+                is Boolean -> prefs[booleanPreferencesKey(key)] = value
+                is Float -> prefs[floatPreferencesKey(key)] = value
+                is String -> prefs[stringPreferencesKey(key)] = value
+                else -> Unit
+            }
+        }
+    }
+
+    /** 对应 Dart removeValue<T>：尝试移除各类型 key（只会有一种存在）。 */
+    fun removeValue(key: String) {
+        settingsCache.mutate { prefs -> removeSettingKeys(prefs, key) }
+    }
+
+    /* ---------- DanmuShield box（字符串键值，镜像 Dart shieldBox） ---------- */
+
+    fun getShield(key: String, default: String = ""): String =
+        shieldCache.snapshot()[stringPreferencesKey(key)] ?: default
+
+    fun setShield(key: String, value: String) {
+        shieldCache.mutate { it[stringPreferencesKey(key)] = value }
+    }
+
+    fun removeShield(key: String) {
+        shieldCache.mutate { it.remove(stringPreferencesKey(key)) }
+    }
+
+    /** 批量写入屏蔽条目（单次快照更新 + 合并落盘）。 */
+    fun putAllShield(values: Map<String, String>) {
+        if (values.isEmpty()) return
+        shieldCache.mutate { prefs ->
+            for ((k, v) in values) {
+                prefs[stringPreferencesKey(k)] = v
+            }
+        }
+    }
+
+    /** 批量移除屏蔽条目（单次快照更新 + 合并落盘）。 */
+    fun removeShieldKeys(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        shieldCache.mutate { prefs ->
+            for (k in keys) {
+                prefs.remove(stringPreferencesKey(k))
+            }
+        }
+    }
+
+    /** 原子替换全部屏蔽条目（先清后写，单次落盘）。 */
+    fun replaceAllShield(values: Map<String, String>) {
+        shieldCache.mutate { prefs ->
+            prefs.clear()
+            for ((k, v) in values) {
+                prefs[stringPreferencesKey(k)] = v
+            }
+        }
+    }
+
+    /* ---------- DanmuShieldPreset box（字符串键值，镜像 Dart shieldPresetBox） ---------- */
+
+    fun getShieldPreset(key: String, default: String = ""): String =
+        shieldPresetCache.snapshot()[stringPreferencesKey(key)] ?: default
+
+    fun setShieldPreset(key: String, value: String) {
+        shieldPresetCache.mutate { it[stringPreferencesKey(key)] = value }
+    }
+
+    fun removeShieldPreset(key: String) {
+        shieldPresetCache.mutate { it.remove(stringPreferencesKey(key)) }
+    }
+
+    /** 判断 settings box 是否已存在该 key（对应 Dart settingsBox.containsKey）。 */
+    fun containsKey(key: String): Boolean {
+        val prefs = settingsCache.snapshot()
+        return prefs.contains(intPreferencesKey(key)) ||
+            prefs.contains(longPreferencesKey(key)) ||
+            prefs.contains(booleanPreferencesKey(key)) ||
+            prefs.contains(floatPreferencesKey(key)) ||
+            prefs.contains(stringPreferencesKey(key))
+    }
+
+    /** 返回 DanmuShield box 全部键值（对应 Dart shieldBox.toMap()）。 */
+    fun getAllShield(): Map<String, String> {
+        val prefs = shieldCache.snapshot()
+        return prefs.asMap().entries.associate { (key, value) -> key.name to value.toString() }
+    }
+
+    /** 清空 DanmuShield box（对应 Dart shieldBox.clear()）。 */
+    fun clearShield() {
+        shieldCache.mutate { it.clear() }
+    }
+
+    /** 返回 DanmuShieldPreset box 全部键值（对应 Dart shieldPresetBox.toMap()）。 */
+    fun getAllShieldPreset(): Map<String, String> {
+        val prefs = shieldPresetCache.snapshot()
+        return prefs.asMap().entries.associate { (key, value) -> key.name to value.toString() }
+    }
+
+    /** 清空 DanmuShieldPreset box（对应 Dart shieldPresetBox.clear()）。 */
+    fun clearShieldPreset() {
+        shieldPresetCache.mutate { it.clear() }
+    }
+
+    /** 清空全部设置（对应 Dart settingsBox.clear()）。 */
+    fun clearAllSettings() {
+        settingsCache.mutate { it.clear() }
+    }
+
+    /** 返回 settings box 全部键值（对应 Dart settingsBox.toMap()）。 */
+    fun getAllSettings(): Map<String, String> {
+        val prefs = settingsCache.snapshot()
+        return prefs.asMap().entries.associate { (key, value) -> key.name to value.toString() }
+    }
+
+    /** 类型化读取全部 settings（保留 Int/Long/Boolean/Float/String 原生类型；导出配置包用）。 */
+    fun getAllSettingsTyped(): Map<String, Any> {
+        val prefs = settingsCache.snapshot()
+        return prefs.asMap().entries.associate { (key, value) -> key.name to value }
+    }
+
+    /**
+     * 批量写入 settings（对应 Dart settingsBox.putAll）。
+     * ⚠ 必须按 value 实际类型路由到对应类型键（同 [setValue]），并先清掉同名其它类型键——
+     * [getValue] 按默认值类型路由读取，写错类型键 = 值永远读不到。
+     */
+    fun putAllSettings(values: Map<String, Any>) {
+        if (values.isEmpty()) return
+        settingsCache.mutate { prefs ->
+            for ((key, value) in values) {
+                removeSettingKeys(prefs, key)
                 when (value) {
                     is Int -> prefs[intPreferencesKey(key)] = value
                     is Long -> prefs[longPreferencesKey(key)] = value
@@ -205,125 +394,12 @@ class LocalStorageService(private val appContext: Context) {
         }
     }
 
-    /** 对应 Dart removeValue<T>：尝试移除各类型 key（只会有一种存在）。 */
-    fun removeValue(key: String) {
-        runBlocking {
-            appContext.settingsStore.edit { prefs ->
-                prefs.remove(intPreferencesKey(key))
-                prefs.remove(longPreferencesKey(key))
-                prefs.remove(booleanPreferencesKey(key))
-                prefs.remove(floatPreferencesKey(key))
-                prefs.remove(stringPreferencesKey(key))
-            }
-        }
-    }
-
-    /* ---------- DanmuShield box（字符串键值，镜像 Dart shieldBox） ---------- */
-
-    fun getShield(key: String, default: String = ""): String =
-        runBlocking { appContext.shieldStore.data.first() }[stringPreferencesKey(key)] ?: default
-
-    fun setShield(key: String, value: String) {
-        runBlocking { appContext.shieldStore.edit { it[stringPreferencesKey(key)] = value } }
-    }
-
-    fun removeShield(key: String) {
-        runBlocking { appContext.shieldStore.edit { it.remove(stringPreferencesKey(key)) } }
-    }
-
-    /* ---------- DanmuShieldPreset box（字符串键值，镜像 Dart shieldPresetBox） ---------- */
-
-    fun getShieldPreset(key: String, default: String = ""): String =
-        runBlocking { appContext.shieldPresetStore.data.first() }[stringPreferencesKey(key)] ?: default
-
-    fun setShieldPreset(key: String, value: String) {
-        runBlocking { appContext.shieldPresetStore.edit { it[stringPreferencesKey(key)] = value } }
-    }
-
-    fun removeShieldPreset(key: String) {
-        runBlocking { appContext.shieldPresetStore.edit { it.remove(stringPreferencesKey(key)) } }
-    }
-
-    /** 判断 settings box 是否已存在该 key（对应 Dart settingsBox.containsKey）。 */
-    fun containsKey(key: String): Boolean {
-        val prefs = runBlocking { appContext.settingsStore.data.first() }
-        return prefs.contains(intPreferencesKey(key)) ||
-            prefs.contains(longPreferencesKey(key)) ||
-            prefs.contains(booleanPreferencesKey(key)) ||
-            prefs.contains(floatPreferencesKey(key)) ||
-            prefs.contains(stringPreferencesKey(key))
-    }
-
-    /** 返回 DanmuShield box 全部键值（对应 Dart shieldBox.toMap()）。 */
-    fun getAllShield(): Map<String, String> {
-        val prefs = runBlocking { appContext.shieldStore.data.first() }
-        return prefs.asMap().entries.associate { (key, value) -> key.name to value.toString() }
-    }
-
-    /** 清空 DanmuShield box（对应 Dart shieldBox.clear()）。 */
-    fun clearShield() {
-        runBlocking { appContext.shieldStore.edit { it.clear() } }
-    }
-
-    /** 返回 DanmuShieldPreset box 全部键值（对应 Dart shieldPresetBox.toMap()）。 */
-    fun getAllShieldPreset(): Map<String, String> {
-        val prefs = runBlocking { appContext.shieldPresetStore.data.first() }
-        return prefs.asMap().entries.associate { (key, value) -> key.name to value.toString() }
-    }
-
-    /** 清空 DanmuShieldPreset box（对应 Dart shieldPresetBox.clear()）。 */
-    fun clearShieldPreset() {
-        runBlocking { appContext.shieldPresetStore.edit { it.clear() } }
-    }
-
-    /** 清空全部设置（对应 Dart settingsBox.clear()）。 */
-    fun clearAllSettings() {
-        runBlocking { appContext.settingsStore.edit { it.clear() } }
-    }
-
-    /** 返回 settings box 全部键值（对应 Dart settingsBox.toMap()）。 */
-    fun getAllSettings(): Map<String, String> {
-        val prefs = runBlocking { appContext.settingsStore.data.first() }
-        return prefs.asMap().entries.associate { (key, value) -> key.name to value.toString() }
-    }
-
-    /** 类型化读取全部 settings（保留 Int/Long/Boolean/Float/String 原生类型；导出配置包用）。 */
-    fun getAllSettingsTyped(): Map<String, Any> {
-        val prefs = runBlocking { appContext.settingsStore.data.first() }
-        return prefs.asMap().entries.associate { (key, value) -> key.name to value }
-    }
-
-    /**
-     * 批量写入 settings（对应 Dart settingsBox.putAll）。
-     * ⚠ 必须按 value 实际类型路由到对应类型键（同 [setValue]），并先清掉同名其它类型键——
-     * [getValue] 按默认值类型路由读取，写错类型键 = 值永远读不到（task 10-25-lan-sync-polish
-     * 修复：此前一律写字符串键，配置包同步的设置全部静默失效）。
-     */
-    fun putAllSettings(values: Map<String, Any>) {
-        runBlocking {
-            appContext.settingsStore.edit { prefs ->
-                for ((key, value) in values) {
-                    removeSettingKeys(prefs, key)
-                    when (value) {
-                        is Int -> prefs[intPreferencesKey(key)] = value
-                        is Long -> prefs[longPreferencesKey(key)] = value
-                        is Boolean -> prefs[booleanPreferencesKey(key)] = value
-                        is Float -> prefs[floatPreferencesKey(key)] = value
-                        is String -> prefs[stringPreferencesKey(key)] = value
-                        else -> Unit
-                    }
-                }
-            }
-        }
-    }
-
     /** 按 key 删除 settings（对应 Dart settingsBox.deleteAll）——删全部 5 类类型键。 */
     fun deleteAllSettings(keys: List<String>) {
-        runBlocking {
-            appContext.settingsStore.edit { prefs ->
-                for (key in keys) {
-                    removeSettingKeys(prefs, key)
-                }
+        if (keys.isEmpty()) return
+        settingsCache.mutate { prefs ->
+            for (key in keys) {
+                removeSettingKeys(prefs, key)
             }
         }
     }
@@ -339,6 +415,6 @@ class LocalStorageService(private val appContext: Context) {
 
     /** 写入单个屏蔽预设（对应 Dart shieldPresetBox.put）。 */
     fun putShieldPreset(name: String, value: String) {
-        runBlocking { appContext.shieldPresetStore.edit { it[stringPreferencesKey(name)] = value } }
+        shieldPresetCache.mutate { it[stringPreferencesKey(name)] = value }
     }
 }

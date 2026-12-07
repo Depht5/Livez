@@ -1,7 +1,9 @@
 package com.kotlin_livez.app.modules.sync.local_sync
 
 import com.kotlin_livez.app.models.SyncClientInfoModel
+import com.kotlin_livez.app.requests.HttpClient
 import com.kotlin_livez.app.services.SyncClient
+import com.kotlin_livez.app.services.SyncService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -12,8 +14,8 @@ import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 
 /**
@@ -23,7 +25,7 @@ import java.util.concurrent.TimeUnit
  */
 class SyncClientRequest {
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient: OkHttpClient = HttpClient.INSTANCE.okHttpClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
@@ -32,22 +34,30 @@ class SyncClientRequest {
 
     private fun baseUrl(client: SyncClient) = "http://${client.address}:${client.port}"
 
-    /** GET /info（对应 Dart getClientInfo）。
-     *  query 附带自身身份（fromId/fromName/fromType，task 10-25 连接提示卡）：
-     *  Kotlin 接收端据此显示来访设备名/类型；Dart 接收端忽略未知参数，互通不受影响。 */
+    private fun Request.Builder.withSyncToken(client: SyncClient): Request.Builder = apply {
+        if (client.token.isNotBlank()) {
+            header(SyncService.HEADER_SYNC_TOKEN, client.token.trim())
+        }
+    }
+
+    /** GET /info（携带 X-Sync-Token 配对码校验身份）。 */
     suspend fun getClientInfo(client: SyncClient): SyncClientInfoModel = withContext(Dispatchers.IO) {
         val url = "${baseUrl(client)}/info" +
-            "?fromId=${com.kotlin_livez.app.services.SyncService.deviceId}" +
-            "&fromName=${java.net.URLEncoder.encode(com.kotlin_livez.app.services.SyncService.getDeviceName(), "UTF-8")}" +
+            "?fromId=${SyncService.deviceId}" +
+            "&fromName=${java.net.URLEncoder.encode(SyncService.getDeviceName(), "UTF-8")}" +
             "&fromType=android"
         com.kotlin_livez.app.app.Log.d("HTTP 连接 → $url")
-        val request = Request.Builder().url(url).get().build()
+        val request = Request.Builder().url(url).withSyncToken(client).get().build()
         httpClient.newCall(request).execute().use { resp ->
+            val body = readBoundedBody(resp)
+            if (resp.code == 401) {
+                throw IllegalStateException("配对码错误或已失效，请核对对方设备上的配对码")
+            }
             if (!resp.isSuccessful) {
                 com.kotlin_livez.app.app.Log.e("HTTP 连接失败 ← $url HTTP ${resp.code}")
-                throw IllegalStateException("GET $url failed: ${resp.code}")
+                throw IllegalStateException("连接失败（HTTP ${resp.code}）")
             }
-            val body = resp.body?.string() ?: throw IllegalStateException("空响应")
+            if (body.isEmpty()) throw IllegalStateException("空响应")
             com.kotlin_livez.app.app.Log.d("HTTP 连接成功 ← $body")
             SyncClientInfoModel.fromJson(json.parseToJsonElement(body))
         }
@@ -148,7 +158,7 @@ class SyncClientRequest {
         runCatching {
             val url = "${baseUrl(client)}/bye"
             com.kotlin_livez.app.app.Log.d("HTTP 断开 → $url")
-            val request = Request.Builder().url(url).get().build()
+            val request = Request.Builder().url(url).withSyncToken(client).get().build()
             httpClient.newCall(request).execute().use { resp ->
                 com.kotlin_livez.app.app.Log.d("HTTP 断开 ← HTTP ${resp.code}")
             }
@@ -158,15 +168,17 @@ class SyncClientRequest {
 
     /**
      * GET /sync/{path} 拉取（task 10-25-lan-sync-batch-ui）：返回与推送 body 同构的原始
-     * payload。Livez 私有扩展——Dart 对端无 GET 分支（404）、旧版 Livez 返回 status=false，
-     * 两种情况统一报「对端不支持拉取数据」。账号端点响应含 Cookie，日志不打印 body。
+     * payload。账号端点响应含 Cookie，日志不打印 body。
      */
     suspend fun pullData(client: SyncClient, path: String): String = withContext(Dispatchers.IO) {
         val url = "${baseUrl(client)}/sync/$path"
         com.kotlin_livez.app.app.Log.d("HTTP 拉取 → $url")
-        val request = Request.Builder().url(url).get().build()
+        val request = Request.Builder().url(url).withSyncToken(client).get().build()
         httpClient.newCall(request).execute().use { resp ->
-            val body = resp.body?.string() ?: ""
+            val body = readBoundedBody(resp)
+            if (resp.code == 401) {
+                throw IllegalStateException("配对码错误或已失效，请重新连接")
+            }
             if (!resp.isSuccessful) {
                 com.kotlin_livez.app.app.Log.e("HTTP 拉取失败 ← $url HTTP ${resp.code}")
                 throw IllegalStateException(
@@ -199,9 +211,12 @@ class SyncClientRequest {
         // 诊断日志：发送侧每次推送的完整 URL（body 不打印——账号端点含 Cookie 凭据）
         com.kotlin_livez.app.app.Log.d("HTTP 推送 → $url")
         val body = data.toRequestBody("application/json".toMediaType())
-        val request = Request.Builder().url(url).post(body).build()
+        val request = Request.Builder().url(url).withSyncToken(client).post(body).build()
         httpClient.newCall(request).execute().use { resp ->
-            val respBody = resp.body?.string() ?: ""
+            val respBody = readBoundedBody(resp)
+            if (resp.code == 401) {
+                throw IllegalStateException("配对码错误或已失效，请重新连接")
+            }
             val parsed = runCatching { json.parseToJsonElement(respBody).jsonObject }.getOrNull()
             val status = parsed?.get("status")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "true" } ?: resp.isSuccessful
             com.kotlin_livez.app.app.Log.d(
@@ -213,6 +228,29 @@ class SyncClientRequest {
             }
             true
         }
+    }
+
+    private fun readBoundedBody(resp: okhttp3.Response, maxBytes: Long = SyncService.MAX_SYNC_BODY_BYTES): String {
+        val body = resp.body ?: return ""
+        val declared = body.contentLength()
+        if (declared > maxBytes) {
+            throw IllegalStateException("对端响应体积超过 16 MB 上限")
+        }
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var total = 0L
+        body.byteStream().use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) {
+                    throw IllegalStateException("对端响应体积超过 16 MB 上限")
+                }
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 }
 

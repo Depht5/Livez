@@ -1,5 +1,6 @@
 package com.kotlin_livez.app
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -11,6 +12,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -18,7 +20,9 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
+import com.kotlin_livez.app.app.Sites
 import com.kotlin_livez.app.di.ServiceContainer
+import com.kotlin_livez.app.services.LiveNotificationService
 import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.SyncProgressHost
 import com.kotlin_livez.app.ui.components.UpdateHost
@@ -28,6 +32,7 @@ import com.kotlin_livez.app.ui.theme.AppGlassEffect
 import com.kotlin_livez.app.ui.theme.AppTheme
 import com.kotlin_livez.app.ui.theme.AppUiStyle
 import com.kotlin_livez.app.ui.theme.appThemeResolvedDark
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * 主界面 —— 对应 Flutter 端 `lib/main.dart` 根结构 + `home_page.dart` 的底部导航。
@@ -35,6 +40,27 @@ import com.kotlin_livez.app.ui.theme.appThemeResolvedDark
  * 三 Tab 壳（首页/分类/我的）由 main 路由内的 MainShell 承载。
  */
 class MainActivity : ComponentActivity() {
+
+    /** 开播通知点击后待跳转的目标直播间（siteId, roomId），待 NavHost 就绪后消费。 */
+    private val pendingNotificationRoom = MutableStateFlow<Pair<String, String>?>(null)
+
+    private fun handleLiveNotificationIntent(intent: Intent?) {
+        intent ?: return
+        val siteId = intent.getStringExtra(LiveNotificationService.EXTRA_SITE_ID)?.trim().orEmpty()
+        val roomId = intent.getStringExtra(LiveNotificationService.EXTRA_ROOM_ID)?.trim().orEmpty()
+        if (siteId.isEmpty() || roomId.isEmpty()) return
+        // 消费后立即移除 extra，避免旋转/重建 Activity 时重复打开直播间
+        intent.removeExtra(LiveNotificationService.EXTRA_SITE_ID)
+        intent.removeExtra(LiveNotificationService.EXTRA_ROOM_ID)
+        if (!Sites.allSites.containsKey(siteId)) return
+        pendingNotificationRoom.value = siteId to roomId
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLiveNotificationIntent(intent)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Edge-to-edge 迁移（targetSdk 35 / androidx.activity 1.8+）：替代原 LiveApp 中手动
@@ -53,6 +79,7 @@ class MainActivity : ComponentActivity() {
         requestedOrientation = deviceOrientationPolicy()
 
         Router.install(applicationContext)
+        handleLiveNotificationIntent(intent)
 
         // 前后台切换转发（task fullscreen-status-follow-style-background-play）：镜像 Dart
         // didChangeAppLifecycleState——ON_STOP/ON_START 转发给当前直播间控制器（后台播放
@@ -99,8 +126,8 @@ class MainActivity : ComponentActivity() {
             //（CompositionLocal.current 不可在非 Composable 上下文读）
             SideEffect { appThemeResolvedDark = dark }
 
-            // 系统栏图标明暗跟随生效主题：深色 → 浅色图标（透明 scrim，API 26-28 导航栏
-            // 无法深色图标化、保持浅色）；浅色 → enableEdgeToEdge() 默认 auto（现状行为）。
+            // 系统栏图标明暗跟随应用实际生效主题（而非 OS 夜间模式）：
+            // 深色 → 浅色图标；浅色 → 显式 SystemBarStyle.light（避免系统深色 + 应用手动浅色时图标发白不可见）。
             DisposableEffect(dark) {
                 if (dark) {
                     enableEdgeToEdge(
@@ -108,7 +135,13 @@ class MainActivity : ComponentActivity() {
                         navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
                     )
                 } else {
-                    enableEdgeToEdge()
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.light(
+                            Color.TRANSPARENT,
+                            Color.argb(0x80, 0x1b, 0x1b, 0x1b),
+                        ),
+                    )
                 }
                 onDispose { }
             }
@@ -125,6 +158,13 @@ class MainActivity : ComponentActivity() {
                 DisposableEffect(navController) {
                     Router.navController = navController
                     onDispose { Router.navController = null }
+                }
+                val notificationRoom by pendingNotificationRoom.collectAsStateWithLifecycle()
+                LaunchedEffect(navController, notificationRoom) {
+                    val target = notificationRoom ?: return@LaunchedEffect
+                    pendingNotificationRoom.value = null
+                    val site = Sites.allSites[target.first] ?: return@LaunchedEffect
+                    Router.openLiveRoom(site = site, roomId = target.second)
                 }
                 // 根级填满窗口（NavHost 内部包内容测量，必须由根约束撑起）。
                 // 背景铺 colorScheme.background（task 08-29-dark-mode 真机反馈：深色下页面

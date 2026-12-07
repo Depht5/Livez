@@ -23,6 +23,8 @@ object LiveNotificationService {
 
     private const val CHANNEL_ID = "live_start"
     private const val NOTIFICATION_PERMISSION = Manifest.permission.POST_NOTIFICATIONS
+    const val EXTRA_SITE_ID = "siteId"
+    const val EXTRA_ROOM_ID = "roomId"
 
     /** 需要通知权限：Android 13+ 且未授予。 */
     fun needsNotificationPermission(): Boolean =
@@ -57,11 +59,13 @@ object LiveNotificationService {
             val notificationId = item.id.hashCode() and 0x7fffffff
             val contentIntent = PendingIntent.getActivity(
                 context,
-                0,
+                notificationId,
                 Intent(context, com.kotlin_livez.app.MainActivity::class.java).apply {
-                    putExtra("siteId", item.siteId)
-                    putExtra("roomId", item.roomId)
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(EXTRA_SITE_ID, item.siteId)
+                    putExtra(EXTRA_ROOM_ID, item.roomId)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )

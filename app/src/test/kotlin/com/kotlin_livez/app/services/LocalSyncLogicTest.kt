@@ -5,8 +5,10 @@ import com.kotlin_livez.app.modules.sync.local_sync.SyncDataType
 import com.kotlin_livez.app.modules.sync.local_sync.SyncDeviceController
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -214,5 +216,48 @@ class LocalSyncLogicTest {
     @Test
     fun `空选择展开为空序列`() {
         assertEquals(emptyList<SyncDataType>(), SyncDeviceController.planCategories(emptySet()))
+    }
+
+    /* ---------- 配对码鉴权与请求体上限（Batch 2 方案 A） ---------- */
+
+    @Test
+    fun `配对码为 6 位数字且恒定时间校验正确`() {
+        val token = SyncService.generateSessionToken()
+        assertEquals(6, token.length)
+        assertTrue(token.all { it.isDigit() })
+        assertTrue(SyncService.verifySessionToken(token, token))
+        assertTrue(SyncService.verifySessionToken(" $token ", token))
+        assertFalse(SyncService.verifySessionToken("000000", "123456"))
+        assertFalse(SyncService.verifySessionToken("", token))
+        assertFalse(SyncService.verifySessionToken(null, token))
+        assertFalse(SyncService.verifySessionToken(token, ""))
+    }
+
+    @Test
+    fun `同步请求体长度上限校验拦截超限与负值`() {
+        assertTrue(isSyncContentLengthAllowed(null))
+        assertTrue(isSyncContentLengthAllowed(0L))
+        assertTrue(isSyncContentLengthAllowed(SyncService.MAX_SYNC_BODY_BYTES))
+        assertFalse(isSyncContentLengthAllowed(SyncService.MAX_SYNC_BODY_BYTES + 1L))
+        assertFalse(isSyncContentLengthAllowed(-1L))
+    }
+
+    @Test
+    fun `同步二维码编解码保留多地址与配对码`() {
+        val payload = LocalSyncController.encodeSyncQrPayload(
+            addresses = listOf("192.168.1.5:23234", "10.0.0.2:23234"),
+            token = "654321",
+        )
+        assertTrue(payload.startsWith("livez-sync://pair?"))
+        val parsed = LocalSyncController.parseSyncQrPayload(payload)
+        assertEquals(listOf("192.168.1.5:23234", "10.0.0.2:23234"), parsed.addresses)
+        assertEquals("654321", parsed.token)
+    }
+
+    @Test
+    fun `同步二维码解析兼容旧版纯地址文本`() {
+        val parsed = LocalSyncController.parseSyncQrPayload("192.168.1.5:23234;192.168.1.6:23234")
+        assertEquals(listOf("192.168.1.5:23234", "192.168.1.6:23234"), parsed.addresses)
+        assertNull(parsed.token)
     }
 }

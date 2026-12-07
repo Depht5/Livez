@@ -596,9 +596,13 @@ class AppSettingsController(
         _importedMpvConfPath.value =
             localStorage.getValue(LocalStorageService.kImportedMpvConfPath, "")
 
-        // 字幕功能冻结停用（镜像 Dart：先写 false 再读取）
-        localStorage.setValue(LocalStorageService.kLiveSubtitleEnable, false)
-        localStorage.setValue(LocalStorageService.kLiveSubtitleStartupGuard, false)
+        // 字幕功能冻结停用：仅当已开启过时才写回 false，避免每次冷启动无条件落盘
+        if (localStorage.getValue(LocalStorageService.kLiveSubtitleEnable, false)) {
+            localStorage.setValue(LocalStorageService.kLiveSubtitleEnable, false)
+        }
+        if (localStorage.getValue(LocalStorageService.kLiveSubtitleStartupGuard, false)) {
+            localStorage.setValue(LocalStorageService.kLiveSubtitleStartupGuard, false)
+        }
         _liveSubtitleEnable.value = false
         _liveSubtitleModelPath.value =
             localStorage.getValue(LocalStorageService.kLiveSubtitleModelPath, "")
@@ -1755,15 +1759,30 @@ class AppSettingsController(
         return true
     }
 
+    @Volatile
+    private var cachedUserShieldGroupsRef: Map<String, List<String>>? = null
+    @Volatile
+    private var cachedUserShieldGroupSets: Map<String, Set<String>> = emptyMap()
+
+    private fun userShieldGroupSets(): Map<String, Set<String>> {
+        val current = _userShieldGroups.value
+        if (current !== cachedUserShieldGroupsRef) {
+            cachedUserShieldGroupSets = current.mapValues { (_, list) -> HashSet(list) }
+            cachedUserShieldGroupsRef = current
+        }
+        return cachedUserShieldGroupSets
+    }
+
     fun isUserShielded(userName: String, siteId: String? = null): Boolean {
         val value = userName.trim()
         if (value.isEmpty()) return false
         val safeSiteId = normalizeShieldSiteId(siteId)
-        if ((_userShieldGroups.value[kGlobalUserShieldSiteId] ?: emptyList()).contains(value)) {
+        val sets = userShieldGroupSets()
+        if (sets[kGlobalUserShieldSiteId]?.contains(value) == true) {
             return true
         }
         if (safeSiteId == kGlobalUserShieldSiteId) return false
-        return (_userShieldGroups.value[safeSiteId] ?: emptyList()).contains(value)
+        return sets[safeSiteId]?.contains(value) == true
     }
 
     fun shouldShieldUser(userName: String, siteId: String? = null): Boolean {
@@ -1791,12 +1810,22 @@ class AppSettingsController(
         return true
     }
 
+    /** 重命名已有屏蔽预设：保留原预设内容，不以当前生效规则覆写目标预设。 */
+    fun renameShieldPreset(oldName: String, newName: String): Boolean {
+        val oldKey = oldName.trim()
+        val newKey = newName.trim()
+        if (oldKey.isEmpty() || newKey.isEmpty()) return false
+        val existing = findShieldPreset(oldKey) ?: return false
+        if (oldKey == newKey) return true
+        val renamed = existing.copy(name = newKey)
+        localStorage.setShieldPreset(newKey, renamed.toJsonObject().toString())
+        localStorage.removeShieldPreset(oldKey)
+        _loadShieldPresetList()
+        return true
+    }
+
     fun applyShieldPreset(name: String): Boolean {
         val preset = findShieldPreset(name) ?: return false
-        clearShieldList()
-        for (keyword in preset.keywords) {
-            addShieldList(keyword)
-        }
         val userGroups = if (preset.userGroups.isNotEmpty()) {
             preset.userGroups
         } else {
@@ -1804,11 +1833,36 @@ class AppSettingsController(
                 if (preset.users.isNotEmpty()) put(kGlobalUserShieldSiteId, preset.users)
             }
         }
-        for ((siteKey, users) in userGroups) {
-            for (user in users) {
-                addUserShieldList(user, siteId = siteKey)
+        val batch = LinkedHashMap<String, String>()
+        val keywords = LinkedHashSet<String>()
+        for (keyword in preset.keywords) {
+            val trimmed = keyword.trim()
+            if (trimmed.isNotEmpty()) {
+                keywords.add(trimmed)
+                val storageValue = buildShieldStorageValue(trimmed, isUser = false)
+                batch[storageValue] = storageValue
             }
         }
+        val normalizedGroups = LinkedHashMap<String, List<String>>()
+        for ((siteKey, users) in userGroups) {
+            val safeSite = normalizeShieldSiteId(siteKey)
+            val cleaned = LinkedHashSet<String>()
+            for (user in users) {
+                val trimmed = user.trim()
+                if (trimmed.isNotEmpty()) {
+                    cleaned.add(trimmed)
+                    val storageValue = buildShieldStorageValue(trimmed, isUser = true, siteId = safeSite)
+                    batch[storageValue] = storageValue
+                }
+            }
+            if (cleaned.isNotEmpty()) {
+                normalizedGroups[safeSite] = cleaned.sorted()
+            }
+        }
+        _shieldList.value = keywords
+        _userShieldGroups.value = normalizedGroups
+        refreshUserShieldList()
+        localStorage.replaceAllShield(batch)
         setDanmuShieldEnable(true)
         setDanmuKeywordShieldEnable(true)
         setDanmuUserShieldEnable(true)
@@ -1839,9 +1893,7 @@ class AppSettingsController(
             }
         }
         _shieldList.value = emptySet()
-        for (key in keysToDelete) {
-            localStorage.removeShield(key)
-        }
+        localStorage.removeShieldKeys(keysToDelete)
     }
 
     fun clearUserShieldList(siteId: String? = null) {
@@ -1868,9 +1920,7 @@ class AppSettingsController(
             _userShieldGroups.value = map
             refreshUserShieldList()
         }
-        for (key in keysToDelete) {
-            localStorage.removeShield(key)
-        }
+        localStorage.removeShieldKeys(keysToDelete)
     }
 
     /* ================================================================

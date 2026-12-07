@@ -296,28 +296,25 @@ class FollowUserController(
     private fun filterBySelectedGroup(): List<FollowUser> {
         val selected = groupOptions.firstOrNull { it.id == selectedGroupId.value }
         val source = followService.followList.value
-        if (selected == null || selected.id == "all") {
-            selectedGroupId.value = "all"
-            return followService.sortFollowUsers(distinctFollowUsers(source))
+        val grouped = when {
+            selected == null || selected.id == "all" -> {
+                selectedGroupId.value = "all"
+                source
+            }
+            selected.liveStatus != null -> {
+                val expectedStatus = if (selected.liveStatus == 1) setOf(0, 1) else setOf(selected.liveStatus)
+                source.filter { it.liveStatus in expectedStatus }
+            }
+            selected.siteId != null -> {
+                source.filter { it.siteId == selected.siteId }
+            }
+            else -> source
         }
-        val liveStatus = selected.liveStatus
-        if (liveStatus != null) {
-            val expectedStatus = if (liveStatus == 1) setOf(0, 1) else setOf(liveStatus)
-            return followService.sortFollowUsers(
-                distinctFollowUsers(source.filter { it.liveStatus in expectedStatus }),
-            )
-        }
-        val siteId = selected.siteId
-        if (siteId != null) {
-            return followService.sortFollowUsers(
-                distinctFollowUsers(source.filter { it.siteId == siteId }),
-            )
-        }
-        return followService.sortFollowUsers(distinctFollowUsers(source))
+        return distinctFollowUsers(grouped)
     }
 
     private fun buildFilteredList(): List<FollowUser> {
-        var items: Iterable<FollowUser> = filterBySelectedGroup()
+        var items: List<FollowUser> = filterBySelectedGroup()
         if (appSettings.followOnlyLive.value) {
             items = items.filter { it.liveStatus == 2 }
         }
@@ -328,7 +325,8 @@ class FollowUserController(
         // 关注页显示排序 = 关注时间升序（task 08-29-chat-pin-bubble-follow-grid 用户定标：
         // 先关注的排前面；不再用 sortFollowUsers 的「直播中优先桶 + 时间倒序」）。
         // 仅显示层排序——状态刷新调度（服务内 _orderRefreshBucketBySite 等）不受影响。
-        return distinctFollowUsers(items).sortedBy { it.addTime }
+        // filterBySelectedGroup 已完成去重，此处仅执行一次按关注时间排序，消除双重去重与双重排序。
+        return items.sortedBy { it.addTime }
     }
 
     fun setSearchKeyword(value: String) {

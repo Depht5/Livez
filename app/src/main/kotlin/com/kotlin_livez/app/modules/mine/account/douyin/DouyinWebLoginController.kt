@@ -4,12 +4,12 @@ import android.webkit.CookieManager
 import android.webkit.WebView
 import com.kotlin_livez.app.app.Log
 import com.kotlin_livez.app.di.ServiceContainer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -28,6 +28,10 @@ class DouyinWebLoginController {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** 一次性完成与销毁守卫：避免退场期间二次 onPageFinished 重复调用 onExit。 */
+    private var completed = false
+    private var disposed = false
 
     /** UI 层注入的 WebView。 */
     var webView: WebView? = null
@@ -53,9 +57,13 @@ class DouyinWebLoginController {
         progress.value = value / 100f
     }
 
-    /** UI 层 onPageFinished 回调。 */
-    fun onLoadStop() {
+    /** UI 层 onPageFinished 回调：仅在抖音主域页面完成加载时自动探测登录态。 */
+    fun onLoadStop(url: String? = null) {
         progress.value = 1f
+        if (url != null) {
+            val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return
+            if (host != "douyin.com" && !host.endsWith(".douyin.com")) return
+        }
         saveCookie(silent = true)
     }
 
@@ -65,7 +73,7 @@ class DouyinWebLoginController {
 
     /** 保存 Cookie（对应 Dart saveCookie）。 */
     fun saveCookie(silent: Boolean = false) {
-        if (checking.value) return
+        if (completed || disposed || checking.value) return
         checking.value = true
         scope.launch {
             try {
@@ -78,9 +86,13 @@ class DouyinWebLoginController {
                     if (!silent) onToast?.invoke("还没有检测到登录态，请先在页面中完成抖音登录")
                     return@launch
                 }
+                if (completed || disposed) return@launch
+                completed = true
                 ServiceContainer.douyinAccount.setCookie(cookie)
                 onToast?.invoke("抖音登录态已保存，可用于搜索")
                 onExit?.invoke()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("保存抖音 Cookie 失败：$e")
                 if (!silent) onToast?.invoke("保存失败：$e")
@@ -88,6 +100,15 @@ class DouyinWebLoginController {
                 checking.value = false
             }
         }
+    }
+
+    /** 页面销毁：取消在途协程并释放 WebView/回调引用。 */
+    fun dispose() {
+        disposed = true
+        scope.cancel()
+        webView = null
+        onToast = null
+        onExit = null
     }
 
     /** 合并 3 个域名的 Cookie（对应 Dart _readCookie）。 */

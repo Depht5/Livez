@@ -32,7 +32,7 @@ object ProfileBackupService {
     const val schemaVersion = 3
     private val supportedSchemaVersions = setOf(1, 2, 3)
 
-    private val excludedSettings = setOf(
+    internal val excludedSettings = setOf(
         LocalStorageService.kFirstRun,
         LocalStorageService.kLastLiveRoom,
         LocalStorageService.kLastLiveRoomResumePending,
@@ -41,6 +41,12 @@ object ProfileBackupService {
         LocalStorageService.kWebDAVPassword,
         LocalStorageService.kWebDAVLastUploadTime,
         LocalStorageService.kWebDAVLastRecoverTime,
+        // 账号凭据走独立 accounts 段并受恢复开关控制，绝不混入通用 settings 导出/覆盖
+        LocalStorageService.kBilibiliCookie,
+        LocalStorageService.kDouyinCookie,
+        LocalStorageService.kDouyuCookie,
+        LocalStorageService.kDouyuLtp0,
+        LocalStorageService.kDouyuPassportDid,
     )
 
     /**
@@ -188,7 +194,9 @@ object ProfileBackupService {
         if (options.shields) {
             importShields(payload["danmuShield"], summary, overwrite, onProgress, localStorage, appSettings)
         }
-        importAccounts(payload["accounts"], localStorage)
+        if (options.importBilibiliAccount || options.importDouyinAccount) {
+            importAccounts(payload["accounts"], options)
+        }
         if (options.shieldPresets) {
             onProgress?.onProgress(SyncProgress(stage = "导入屏蔽预设"))
             importShieldPresets(payload["shieldPresets"], summary, overwrite, localStorage)
@@ -282,17 +290,25 @@ object ProfileBackupService {
 
     /* ---------- 导出 ---------- */
 
-    private fun exportSettings(localStorage: LocalStorageService): JsonObject {
+    internal fun exportSettings(localStorage: LocalStorageService): JsonObject {
         return buildJsonObject {
             // 类型化导出（task 10-25）：保留 Int/Boolean/Float 原始类型，接收端按类型落库；
             // 此前 getAllSettings() 全部 toString 会导致对端导入后读不到值
-            for ((key, value) in localStorage.getAllSettingsTyped()) {
-                if (key in excludedSettings) continue
-                // 本机专属配置不导出（避免泄漏本机斗鱼设备号）
-                if (key in deviceLocalSettings) continue
+            for ((key, value) in filterExportableSettings(localStorage.getAllSettingsTyped())) {
                 put(key, settingValueToJson(value))
             }
         }
+    }
+
+    /** 过滤不可导出/不可同步的设置键（剔除凭据、WebDAV 密码及本机专属设备号）。 */
+    internal fun filterExportableSettings(raw: Map<String, Any>): Map<String, Any> {
+        val filtered = LinkedHashMap<String, Any>(raw.size)
+        for ((key, value) in raw) {
+            if (key in excludedSettings) continue
+            if (key in deviceLocalSettings) continue
+            filtered[key] = value
+        }
+        return filtered
     }
 
     /** 类型化设置值 → JSON 元素（与 [jsonSettingValue] 互逆；供导出用）。 */
@@ -485,7 +501,7 @@ object ProfileBackupService {
         com.kotlin_livez.app.di.ServiceContainer.appSettings.refreshShieldData()
     }
 
-    private fun importAccounts(rawAccounts: JsonElement?, localStorage: LocalStorageService) {
+    private fun importAccounts(rawAccounts: JsonElement?, options: ProfileImportOptions) {
         val obj = rawAccounts as? JsonObject ?: return
         val items = obj["items"] as? JsonArray ?: return
         for (item in items) {
@@ -494,13 +510,17 @@ object ProfileBackupService {
             val cookie = account["cookie"]?.strTrim() ?: ""
             when (siteId) {
                 Constant.kBiliBili -> {
-                    com.kotlin_livez.app.di.ServiceContainer.biliBiliAccount.setCookie(cookie)
+                    if (options.importBilibiliAccount) {
+                        com.kotlin_livez.app.di.ServiceContainer.biliBiliAccount.setCookie(cookie)
+                    }
                 }
                 Constant.kDouyin -> {
-                    if (cookie.isEmpty()) {
-                        com.kotlin_livez.app.di.ServiceContainer.douyinAccount.clearCookie()
-                    } else {
-                        com.kotlin_livez.app.di.ServiceContainer.douyinAccount.setCookie(cookie)
+                    if (options.importDouyinAccount) {
+                        if (cookie.isEmpty()) {
+                            com.kotlin_livez.app.di.ServiceContainer.douyinAccount.clearCookie()
+                        } else {
+                            com.kotlin_livez.app.di.ServiceContainer.douyinAccount.setCookie(cookie)
+                        }
                     }
                 }
             }
@@ -642,6 +662,8 @@ class ProfileImportOptions(
     val shieldPresets: Boolean = true,
     val follows: Boolean = true,
     val histories: Boolean = true,
+    val importBilibiliAccount: Boolean = true,
+    val importDouyinAccount: Boolean = true,
 )
 
 /** 导入结果汇总（对应 Dart ProfileImportSummary）。 */

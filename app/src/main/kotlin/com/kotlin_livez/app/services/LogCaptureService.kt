@@ -8,6 +8,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import com.kotlin_livez.core.common.CoreLog
+import com.kotlin_livez.core.common.HttpLogSanitizer
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -38,6 +39,7 @@ object LogCaptureService {
 
     private const val TAG = "LogCapture"
     private const val FLUSH_INTERVAL = 50
+    private const val MAX_QUEUE_CAPACITY = 4096
     private const val DIRELATIVE = "Download/livez_logs"
 
     /** 只采集应用诊断标签 + 崩溃（*:S 静默其余，避免厂商解码器刷屏）。 */
@@ -49,16 +51,24 @@ object LogCaptureService {
     /** 停止哨兵（按对象身份比较，避免与日志内容撞车）。 */
     private val STOP: String = "[[LogCapture.STOP]]"
 
+    private val lock = Any()
+
     @Volatile
     private var active = false
+    @Volatile
     private var process: java.lang.Process? = null
+    @Volatile
+    private var dumpProcess: java.lang.Process? = null
+    @Volatile
     private var queue: LinkedBlockingQueue<String>? = null
+    @Volatile
     private var writerThread: Thread? = null
 
     /** 抓取开始前的 CoreLog 开关原值（停止时恢复）。 */
     private var previousCoreLogEnabled = false
 
     /** 展示用路径（含 /storage/emulated/0 前缀）。 */
+    @Volatile
     private var displayPath: String? = null
 
     /** 是否正在抓取。 */
@@ -74,35 +84,44 @@ object LogCaptureService {
     fun tee(level: String, tag: String, message: String) {
         if (!active) return
         val ts = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
-        queue?.offer("$ts tee/$level $tag: $message")
+        val sanitized = HttpLogSanitizer.redactText(message)
+        queue?.offer("$ts tee/$level $tag: $sanitized")
     }
 
     /** 开始抓取（幂等；重复调用无效）。 */
     fun start(context: Context) {
-        if (active) return
-        val target = createTarget(context) ?: run {
-            displayPath = null
-            return
-        }
-        active = true
-        displayPath = target.first
-        // 抓取期间放开 core 日志（release 默认关），停止时恢复
-        previousCoreLogEnabled = CoreLog.enableLog
-        CoreLog.enableLog = true
+        val target: Pair<String, Uri>
+        val q: LinkedBlockingQueue<String>
+        synchronized(lock) {
+            if (active) return
+            val created = createTarget(context) ?: run {
+                displayPath = null
+                return
+            }
+            target = created
+            active = true
+            displayPath = target.first
+            // 抓取期间放开 core 日志（release 默认关），停止时恢复
+            previousCoreLogEnabled = CoreLog.enableLog
+            CoreLog.enableLog = true
 
-        val q = LinkedBlockingQueue<String>()
-        queue = q
-        q.offer(captureHeader())
+            q = LinkedBlockingQueue(MAX_QUEUE_CAPACITY)
+            queue = q
+            q.offer(captureHeader())
+        }
 
         // 唯一写文件线程：消费队列（tee + logcat 两个生产者），避免流竞态
+        val appContext = context.applicationContext
         writerThread = thread(name = "logcapture-writer", isDaemon = true) {
+            var opened = false
             try {
-                context.contentResolver.openOutputStream(target.second).let {
-                    if (it == null) {
+                appContext.contentResolver.openOutputStream(target.second).let { stream ->
+                    if (stream == null) {
                         Log.e(TAG, "openOutputStream 返回 null，无法写日志文件")
                         return@thread
                     }
-                    it.use { out ->
+                    opened = true
+                    stream.use { out ->
                         val writer = out.bufferedWriter()
                         var pending = 0
                         while (true) {
@@ -120,6 +139,10 @@ object LogCaptureService {
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "capture writer ended: $e")
+            } finally {
+                if (!opened || active) {
+                    stop()
+                }
             }
         }
 
@@ -129,24 +152,56 @@ object LogCaptureService {
                 val dump = ProcessBuilder(listOf("logcat", "-d", "-v", "threadtime") + LOGCAT_FILTERS)
                     .redirectErrorStream(true)
                     .start()
-                dump.inputStream.bufferedReader().useLines { lines ->
-                    lines.forEach { q.offer(it) }
+                dumpProcess = dump
+                try {
+                    dump.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            if (!active) return@forEach
+                            q.offer(HttpLogSanitizer.redactText(line))
+                        }
+                    }
+                } finally {
+                    runCatching { dump.destroy() }
+                    dumpProcess = null
                 }
+                if (!active) return@thread
                 q.offer("[LogCapture] 存量转储完成，开始流式跟随")
 
                 val p = ProcessBuilder(listOf("logcat", "-v", "threadtime") + LOGCAT_FILTERS)
                     .redirectErrorStream(true)
                     .start()
-                process = p
-                p.inputStream.bufferedReader().use { reader ->
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        q.offer(line)
+                val shouldRun = synchronized(lock) {
+                    if (!active || queue !== q) {
+                        false
+                    } else {
+                        process = p
+                        true
                     }
                 }
-                q.offer("[LogCapture] logcat 流式读取结束（进程退出）")
+                if (!shouldRun) {
+                    runCatching { p.destroy() }
+                    return@thread
+                }
+                try {
+                    p.inputStream.bufferedReader().use { reader ->
+                        while (active) {
+                            val line = reader.readLine() ?: break
+                            q.offer(HttpLogSanitizer.redactText(line))
+                        }
+                    }
+                } finally {
+                    runCatching { p.destroy() }
+                    synchronized(lock) {
+                        if (process === p) process = null
+                    }
+                }
+                if (active) {
+                    q.offer("[LogCapture] logcat 流式读取结束（进程退出）")
+                }
             } catch (e: Exception) {
-                q.offer("[LogCapture] logcat 读取异常：$e")
+                if (active) {
+                    q.offer("[LogCapture] logcat 读取异常：${HttpLogSanitizer.redactText(e.toString())}")
+                }
             }
         }
         Log.d(TAG, "log capture started: $displayPath")
@@ -154,14 +209,28 @@ object LogCaptureService {
 
     /** 停止抓取（幂等）。 */
     fun stop() {
-        if (!active) return
-        active = false
-        CoreLog.enableLog = previousCoreLogEnabled
-        queue?.offer(STOP)
-        process?.destroy()
-        process = null
-        queue = null
-        writerThread = null
+        val currentQueue: LinkedBlockingQueue<String>?
+        val streamProc: java.lang.Process?
+        val dumpProc: java.lang.Process?
+        synchronized(lock) {
+            if (!active) return
+            active = false
+            CoreLog.enableLog = previousCoreLogEnabled
+            currentQueue = queue
+            streamProc = process
+            dumpProc = dumpProcess
+            process = null
+            dumpProcess = null
+            queue = null
+            writerThread = null
+        }
+        if (currentQueue != null) {
+            while (!currentQueue.offer(STOP)) {
+                currentQueue.poll()
+            }
+        }
+        runCatching { dumpProc?.destroy() }
+        runCatching { streamProc?.destroy() }
         Log.d(TAG, "log capture stopped")
     }
 

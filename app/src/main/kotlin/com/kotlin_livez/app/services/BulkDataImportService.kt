@@ -91,27 +91,24 @@ object BulkDataImportService {
         val policy = policyForCount(data.size)
         onProgress?.onProgress(SyncProgress("导入关注", 0, data.size))
         val db = com.kotlin_livez.app.di.ServiceContainer.dbService
-        if (overwrite) {
-            db.clearFollow()
-        }
         val users = data.mapNotNull { FollowUser.fromJson(it) }
             .filter { it.siteId.isNotEmpty() && it.roomId.isNotEmpty() }
+            .map { it.copy(liveStatus = 0, liveStartTime = null) }
 
-        var imported = 0
-        var skipped = 0
-        var processed = 0
-        for (user in users) {
-            db.addFollow(user.copy(liveStatus = 0, liveStartTime = null))
-            imported++
-            processed++
-            if (policy.yieldEvery > 0 && processed % policy.yieldEvery == 0) {
-                delay(1)
-            }
-            if (onProgress != null && processed % policy.dbBatchSize == 0) {
-                onProgress.onProgress(SyncProgress("导入关注", processed, data.size))
+        if (users.size <= policy.dbBatchSize) {
+            db.importFollowsInTransaction(users, overwrite = overwrite)
+        } else {
+            if (overwrite) db.clearFollow()
+            var processed = 0
+            for (chunk in users.chunked(policy.dbBatchSize)) {
+                db.addFollows(chunk)
+                processed += chunk.size
+                onProgress?.onProgress(SyncProgress("导入关注", processed, data.size))
+                if (policy.yieldEvery > 0) delay(1)
             }
         }
-        skipped = data.size - users.size
+        val imported = users.size
+        val skipped = data.size - imported
         onProgress?.onProgress(SyncProgress("导入关注", imported, imported))
         return BulkImportResult(data.size, imported, skipped, policy)
     }
@@ -127,21 +124,9 @@ object BulkDataImportService {
         val db = com.kotlin_livez.app.di.ServiceContainer.dbService
         val tags = data.mapNotNull { FollowUserTag.fromJson(it) }
             .filter { it.id.isNotEmpty() && it.tag.isNotEmpty() }
-        if (overwrite) {
-            db.updateFollowTagOrder(emptyList())
-        }
-        var imported = 0
-        for (tag in tags) {
-            db.upsertFollowTags(listOf(tag))
-            imported++
-            if (policy.yieldEvery > 0 && imported % policy.yieldEvery == 0) {
-                delay(1)
-            }
-            if (onProgress != null && imported % policy.dbBatchSize == 0) {
-                onProgress.onProgress(SyncProgress("导入标签", imported, data.size))
-            }
-        }
-        val skipped = data.size - tags.size
+        db.importFollowTagsInTransaction(tags, overwrite = overwrite)
+        val imported = tags.size
+        val skipped = data.size - imported
         onProgress?.onProgress(SyncProgress("导入标签", imported, imported))
         return BulkImportResult(data.size, imported, skipped, policy)
     }
@@ -157,49 +142,69 @@ object BulkDataImportService {
         val db = com.kotlin_livez.app.di.ServiceContainer.dbService
         val histories = data.mapNotNull { History.fromJson(it) }
             .filter { it.roomId.isNotEmpty() }
-        if (overwrite) {
-            db.clearHistories()
-        }
-        var imported = 0
-        for (history in histories) {
-            db.addOrUpdateHistory(history)
-            imported++
-            if (policy.yieldEvery > 0 && imported % policy.yieldEvery == 0) {
-                delay(1)
-            }
-            if (onProgress != null && imported % policy.dbBatchSize == 0) {
-                onProgress.onProgress(SyncProgress("导入历史", imported, data.size))
+        if (histories.size <= policy.dbBatchSize) {
+            db.importHistoriesInTransaction(histories, overwrite = overwrite)
+        } else {
+            if (overwrite) db.clearHistories()
+            var processed = 0
+            for (chunk in histories.chunked(policy.dbBatchSize)) {
+                db.importHistoriesInTransaction(chunk, overwrite = false)
+                processed += chunk.size
+                onProgress?.onProgress(SyncProgress("导入历史", processed, data.size))
+                if (policy.yieldEvery > 0) delay(1)
             }
         }
-        val skipped = data.size - histories.size
+        val imported = histories.size
+        val skipped = data.size - imported
         onProgress?.onProgress(SyncProgress("导入历史", imported, imported))
         return BulkImportResult(data.size, imported, skipped, policy)
     }
 
-    /** 导入屏蔽值（对应 Dart importShieldValues）。 */
+    /** 导入屏蔽值（对应 Dart importShieldValues）：overwrite=true 时先清空旧值并批量落盘。 */
     suspend fun importShieldValues(
         rawValues: List<String>,
         overwrite: Boolean,
         onProgress: SyncProgressCallback? = null,
     ): BulkImportResult {
         val policy = policyForCount(rawValues.size)
-        val db = com.kotlin_livez.app.di.ServiceContainer.dbService
         val localStorage = com.kotlin_livez.app.di.ServiceContainer.localStorage
         onProgress?.onProgress(SyncProgress("导入屏蔽", 0, rawValues.size))
-        val existing = if (overwrite) emptyList() else localStorage.getAllShield().values.map { it.trim() }
-        val values = rawValues.map { it.trim() }
-            .filter { it.isNotEmpty() && it !in existing }
-        var imported = 0
-        for (value in values) {
-            // 屏蔽值写入 shieldBox（对应 Dart shieldBox.putAll）
-            localStorage.setShield(value, value)
-            imported++
-            if (policy.yieldEvery > 0 && imported % policy.yieldEvery == 0) {
-                delay(1)
-            }
+        val existing: Set<String> = if (overwrite) {
+            emptySet()
+        } else {
+            localStorage.getAllShield().values.mapTo(HashSet()) { it.trim() }
         }
-        val skipped = rawValues.size - values.size
+        val toImport = filterShieldImportValues(rawValues, existing)
+        val map = LinkedHashMap<String, String>(toImport.size)
+        for (value in toImport) {
+            map[value] = value
+        }
+        if (overwrite) {
+            localStorage.replaceAllShield(map)
+        } else {
+            localStorage.putAllShield(map)
+        }
+        com.kotlin_livez.app.di.ServiceContainer.appSettings.refreshShieldData()
+        val imported = toImport.size
+        val skipped = rawValues.size - imported
         onProgress?.onProgress(SyncProgress("导入屏蔽", imported, imported))
         return BulkImportResult(rawValues.size, imported, skipped, policy)
+    }
+
+    /** 过滤并去重待导入屏蔽词（纯函数，供单测复用）。 */
+    internal fun filterShieldImportValues(
+        rawValues: List<String>,
+        existing: Set<String>,
+    ): List<String> {
+        val seen = HashSet<String>(existing.size + rawValues.size)
+        seen.addAll(existing)
+        val result = ArrayList<String>(rawValues.size)
+        for (raw in rawValues) {
+            val trimmed = raw.trim()
+            if (trimmed.isNotEmpty() && seen.add(trimmed)) {
+                result.add(trimmed)
+            }
+        }
+        return result
     }
 }

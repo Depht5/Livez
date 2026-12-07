@@ -7,6 +7,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.core.common.CoreLog
+import com.kotlin_livez.core.common.HttpLogSanitizer
 import java.io.File
 
 /**
@@ -47,16 +48,18 @@ class LiveApp : Application() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching {
-                val content = buildString {
+                val rawContent = buildString {
                     appendLine("=== Livez crash ===")
                     appendLine("time: ${System.currentTimeMillis()}")
                     appendLine("thread: ${thread.name}")
                     appendLine(throwable.stackTraceToString())
                 }
+                val content = HttpLogSanitizer.redactText(rawContent)
                 val name = "crash_${System.currentTimeMillis()}.txt"
-                // 私有目录（必定成功）
+                // 私有目录（必定成功），并按时间轮转最多保留最近 10 份
                 runCatching {
                     File(filesDir, name).writeText(content)
+                    pruneOldCrashFiles(filesDir, maxKeep = 10)
                 }
                 // 共享存储
                 runCatching {
@@ -86,5 +89,15 @@ class LiveApp : Application() {
             android.util.Log.e("LiveApp", "uncaught crash on ${thread.name}", throwable)
             previous?.uncaughtException(thread, throwable)
         }
+    }
+
+    private fun pruneOldCrashFiles(dir: File, maxKeep: Int) {
+        val crashFiles = dir.listFiles { file ->
+            file.isFile && file.name.startsWith("crash_") && file.name.endsWith(".txt")
+        } ?: return
+        if (crashFiles.size <= maxKeep) return
+        crashFiles.sortedByDescending { it.lastModified() }
+            .drop(maxKeep)
+            .forEach { runCatching { it.delete() } }
     }
 }

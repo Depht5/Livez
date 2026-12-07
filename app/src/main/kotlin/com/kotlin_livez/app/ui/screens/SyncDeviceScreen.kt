@@ -73,6 +73,7 @@ import top.yukonga.miuix.kmp.basic.Checkbox as MiuixCheckbox
 fun SyncDeviceScreen(
     address: String,
     port: Int,
+    token: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -80,21 +81,23 @@ fun SyncDeviceScreen(
     var info by remember { mutableStateOf<SyncClientInfoModel?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var retryKey by remember { mutableIntStateOf(0) }
-    LaunchedEffect(address, port, retryKey) {
+    LaunchedEffect(address, port, token, retryKey) {
         loadError = null
         try {
             info = withContext(Dispatchers.IO) {
-                SyncClientRequest().getClientInfo(SyncClient("route", "", address, port, "android"))
+                SyncClientRequest().getClientInfo(SyncClient("route", "", address, port, "android", token = token))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             loadError = e.message ?: "连接失败"
         }
     }
 
     // 控制器随 info 就绪创建（client 元数据以 /info 返回为准）
-    val controller = remember(info) {
+    val controller = remember(info, token) {
         info?.let { i ->
-            SyncDeviceController(SyncClient("route", i.name, address, port, i.type), i)
+            SyncDeviceController(SyncClient("route", i.name, address, port, i.type, token = token), i)
         }
     }
     DisposableEffect(controller) {
@@ -102,12 +105,16 @@ fun SyncDeviceScreen(
         onDispose { controller?.disconnect() }
     }
 
-    // 对端离线（其退出连接页/关闭应用的 UDP bye 帧）：正在连接的设备离线 → 提示并自动返回
+    // 对端离线（其退出连接页/关闭应用的 UDP bye 帧）：正在连接的设备离线 → 提示并自动返回。
+    // 加一次性守卫，避免退场动画期间重复 bye 广播触发两次 popBackStack 误退上一页。
+    val latestOnBack by androidx.compose.runtime.rememberUpdatedState(onBack)
     LaunchedEffect(address) {
+        var exited = false
         SyncService.peerBye.collect { byeAddress ->
-            if (byeAddress == address) {
+            if (!exited && byeAddress == address) {
+                exited = true
                 Router.toast("连接已中断")
-                onBack()
+                latestOnBack()
             }
         }
     }

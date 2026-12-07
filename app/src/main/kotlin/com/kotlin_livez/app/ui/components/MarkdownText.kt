@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kotlin_livez.app.ui.Router
 
 /**
  * 轻量 Markdown 渲染（task 10-28-update-dialog-markdown）。
@@ -64,48 +66,63 @@ fun MarkdownText(
     ) {
         blocks.forEach { block ->
             when (block) {
-                is MarkdownBlock.Heading -> Text(
-                    text = buildAnnotatedString {
-                        appendInlineMarkdown(block.text, codeBackground, linkColor)
-                    },
-                    fontSize = when (block.level) {
-                        1 -> 18.sp
-                        2 -> 16.sp
-                        3 -> 15.sp
-                        else -> 14.sp
-                    },
-                    lineHeight = lineHeight,
-                    fontWeight = FontWeight.SemiBold,
-                    color = headingColor,
-                )
-
-                is MarkdownBlock.Paragraph -> Text(
-                    text = buildAnnotatedString {
-                        appendInlineMarkdown(block.text, codeBackground, linkColor)
-                    },
-                    fontSize = fontSize,
-                    lineHeight = lineHeight,
-                    color = color,
-                )
-
-                is MarkdownBlock.Bullet -> Row(modifier = Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.width((block.depth * 14).dp))
-                    Text(
-                        text = if (block.ordered) "${block.number}." else "•",
-                        fontSize = fontSize,
-                        lineHeight = lineHeight,
-                        color = color,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = buildAnnotatedString {
+                is MarkdownBlock.Heading -> {
+                    val annotated = remember(block.text, codeBackground, linkColor) {
+                        buildAnnotatedString {
                             appendInlineMarkdown(block.text, codeBackground, linkColor)
+                        }
+                    }
+                    Text(
+                        text = annotated,
+                        fontSize = when (block.level) {
+                            1 -> 18.sp
+                            2 -> 16.sp
+                            3 -> 15.sp
+                            else -> 14.sp
                         },
-                        modifier = Modifier.weight(1f),
+                        lineHeight = lineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        color = headingColor,
+                    )
+                }
+
+                is MarkdownBlock.Paragraph -> {
+                    val annotated = remember(block.text, codeBackground, linkColor) {
+                        buildAnnotatedString {
+                            appendInlineMarkdown(block.text, codeBackground, linkColor)
+                        }
+                    }
+                    Text(
+                        text = annotated,
                         fontSize = fontSize,
                         lineHeight = lineHeight,
                         color = color,
                     )
+                }
+
+                is MarkdownBlock.Bullet -> {
+                    val annotated = remember(block.text, codeBackground, linkColor) {
+                        buildAnnotatedString {
+                            appendInlineMarkdown(block.text, codeBackground, linkColor)
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.width((block.depth * 14).dp))
+                        Text(
+                            text = if (block.ordered) "${block.number}." else "•",
+                            fontSize = fontSize,
+                            lineHeight = lineHeight,
+                            color = color,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = annotated,
+                            modifier = Modifier.weight(1f),
+                            fontSize = fontSize,
+                            lineHeight = lineHeight,
+                            color = color,
+                        )
+                    }
                 }
 
                 is MarkdownBlock.Code -> Surface(
@@ -123,24 +140,29 @@ fun MarkdownText(
                     )
                 }
 
-                is MarkdownBlock.Quote -> Row(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "▏",
-                        fontSize = fontSize,
-                        lineHeight = lineHeight,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = buildAnnotatedString {
+                is MarkdownBlock.Quote -> {
+                    val annotated = remember(block.text, codeBackground, linkColor) {
+                        buildAnnotatedString {
                             appendInlineMarkdown(block.text, codeBackground, linkColor)
-                        },
-                        modifier = Modifier.weight(1f),
-                        fontSize = fontSize,
-                        lineHeight = lineHeight,
-                        fontStyle = FontStyle.Italic,
-                        color = color,
-                    )
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "▏",
+                            fontSize = fontSize,
+                            lineHeight = lineHeight,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = annotated,
+                            modifier = Modifier.weight(1f),
+                            fontSize = fontSize,
+                            lineHeight = lineHeight,
+                            fontStyle = FontStyle.Italic,
+                            color = color,
+                        )
+                    }
                 }
 
                 MarkdownBlock.Rule -> HorizontalDivider(
@@ -274,13 +296,13 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(
 ) {
     var index = 0
     while (index < text.length) {
-        val rest = text.substring(index)
+        val ch = text[index]
         when {
-            rest.startsWith("`") -> {
+            ch == '`' -> {
                 val end = text.indexOf('`', index + 1)
                 if (end > index + 1) {
                     withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)) {
-                        append(text.substring(index + 1, end))
+                        append(text, index + 1, end)
                     }
                     index = end + 1
                 } else {
@@ -289,8 +311,8 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(
                 }
             }
 
-            rest.startsWith("**") || rest.startsWith("__") -> {
-                val marker = rest.take(2)
+            text.startsWith("**", startIndex = index) || text.startsWith("__", startIndex = index) -> {
+                val marker = if (ch == '*') "**" else "__"
                 val end = text.indexOf(marker, index + 2)
                 if (end > index + 2) {
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
@@ -298,12 +320,12 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(
                     }
                     index = end + 2
                 } else {
-                    append(rest[0])
+                    append(ch)
                     index++
                 }
             }
 
-            rest.startsWith("~~") -> {
+            text.startsWith("~~", startIndex = index) -> {
                 val end = text.indexOf("~~", index + 2)
                 if (end > index + 2) {
                     withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
@@ -311,33 +333,32 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(
                     }
                     index = end + 2
                 } else {
-                    append(rest[0])
+                    append(ch)
                     index++
                 }
             }
 
-            rest.startsWith("*") || rest.startsWith("_") -> {
-                val marker = rest[0]
-                val end = text.indexOf(marker, index + 1)
+            ch == '*' || ch == '_' -> {
+                val end = text.indexOf(ch, index + 1)
                 if (end > index + 1) {
                     withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
                         appendInlineMarkdown(text.substring(index + 1, end), codeBackground, linkColor)
                     }
                     index = end + 1
                 } else {
-                    append(marker)
+                    append(ch)
                     index++
                 }
             }
 
-            rest.startsWith("[") -> {
+            ch == '[' -> {
                 val closeBracket = text.indexOf(']', index + 1)
                 val openParen = if (closeBracket > 0) text.indexOf('(', closeBracket) else -1
                 val closeParen = if (openParen == closeBracket + 1) text.indexOf(')', openParen) else -1
                 if (closeBracket > 0 && openParen == closeBracket + 1 && closeParen > openParen) {
                     val label = text.substring(index + 1, closeBracket)
                     val url = text.substring(openParen + 1, closeParen).trim()
-                    if (url.startsWith("http://") || url.startsWith("https://")) {
+                    if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
                         withLink(
                             LinkAnnotation.Url(
                                 url = url,
@@ -347,23 +368,26 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(
                                         textDecoration = TextDecoration.Underline,
                                     ),
                                 ),
+                                linkInteractionListener = LinkInteractionListener {
+                                    Router.openUrl(url)
+                                },
                             ),
                         ) {
                             appendInlineMarkdown(label, codeBackground, linkColor)
                         }
                         index = closeParen + 1
                     } else {
-                        append(rest[0])
+                        append(ch)
                         index++
                     }
                 } else {
-                    append(rest[0])
+                    append(ch)
                     index++
                 }
             }
 
             else -> {
-                append(rest[0])
+                append(ch)
                 index++
             }
         }

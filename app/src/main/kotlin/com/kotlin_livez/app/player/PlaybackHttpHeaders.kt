@@ -16,13 +16,23 @@ package com.kotlin_livez.app.player
  */
 internal object PlaybackHttpHeaders {
 
+    /** RFC 7230 HTTP header name token 校验，杜绝冒号/逗号/换行/空格注入。 */
+    private val HEADER_NAME_REGEX = Regex("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+
     /** 把请求头表编码成 mpv `http-header-fields` 可接受的字符串。 */
     fun encode(headers: Map<String, String>): String {
         if (headers.isEmpty()) return ""
-        return headers.entries.joinToString(",") { (name, value) ->
-            "${name.trim()}: ${escape(value)}"
-        }
+        return headers.entries.mapNotNull { (rawName, rawValue) ->
+            val name = rawName.trim()
+            if (!HEADER_NAME_REGEX.matches(name)) return@mapNotNull null
+            val sanitizedValue = sanitizeValue(rawValue)
+            "$name: ${escape(sanitizedValue)}"
+        }.joinToString(",")
     }
+
+    /** 剥离 CR/LF/NUL 防止 HTTP 头注入与请求走私。 */
+    private fun sanitizeValue(value: String): String =
+        value.replace("\r", "").replace("\n", "").replace("\u0000", "")
 
     /** 转义 mpv 列表分隔符（逗号）与转义符本身（反斜杠必须先处理）。 */
     private fun escape(value: String): String =

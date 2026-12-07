@@ -1,11 +1,14 @@
 package com.kotlin_livez.app.modules.sync.remote_sync.webdav
 
+import com.kotlin_livez.app.requests.HttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -26,10 +29,11 @@ class WebDAVClient(
         null
     }
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient: OkHttpClient = HttpClient.INSTANCE.okHttpClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .followSslRedirects(false)
         .build()
 
     /** 强制统一根路径（对应 Dart root）。 */
@@ -54,6 +58,8 @@ class WebDAVClient(
     /** 连通性测试（对应 Dart ping → client.ping）。 */
     suspend fun ping(): Boolean = try {
         execute(newRequest("OPTIONS", "/")).use { it.isSuccessful }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         false
     }
@@ -64,6 +70,8 @@ class WebDAVClient(
             execute(newRequest("MKCOL", path)).use { resp ->
                 LogCompat.d("MKCOL $path -> ${resp.code}")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogCompat.d("MKCOL $path 已存在或失败: $e")
         }
@@ -83,15 +91,38 @@ class WebDAVClient(
         }
     }
 
-    /** 下载（对应 Dart read）。 */
-    suspend fun read(path: String): ByteArray {
+    /** 下载（对应 Dart read），限制最大 20 MB 防止异常远端文件触发 OOM。 */
+    suspend fun read(path: String, maxBytes: Long = MAX_BACKUP_DOWNLOAD_BYTES): ByteArray {
         val resp = execute(newRequest("GET", path))
         resp.use {
             if (!it.isSuccessful) {
                 throw IOException("GET $path failed: ${it.code}")
             }
-            return it.body?.bytes() ?: ByteArray(0)
+            val body = it.body ?: return ByteArray(0)
+            val contentLength = body.contentLength()
+            if (contentLength > maxBytes) {
+                throw IOException("备份文件过大（超过 ${maxBytes / (1024 * 1024)} MB 限制）")
+            }
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            var total = 0L
+            body.byteStream().use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw IOException("备份文件过大（超过 ${maxBytes / (1024 * 1024)} MB 限制）")
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+            return out.toByteArray()
         }
+    }
+
+    companion object {
+        const val MAX_BACKUP_DOWNLOAD_BYTES: Long = 20L * 1024 * 1024
     }
 }
 

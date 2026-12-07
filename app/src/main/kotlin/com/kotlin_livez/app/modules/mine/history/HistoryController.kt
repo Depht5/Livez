@@ -20,11 +20,11 @@ class HistoryController(
     /** 清空观看记录（确认框由 UI 层弹出，文案见 Dart 冻结值）。 */
     suspend fun clean() {
         dbService.clearHistories()
-        refreshData()
+        forceRefreshData()
     }
 
     suspend fun removeItem(item: History) {
         dbService.deleteHistory(item.id)
-        refreshData()
+        forceRefreshData()
     }
 }

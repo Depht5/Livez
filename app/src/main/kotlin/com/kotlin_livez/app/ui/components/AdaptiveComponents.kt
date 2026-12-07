@@ -160,8 +160,18 @@ fun AppPageScaffold(
     }
 
     val activeGlass = resolveActiveGlassEffect()
+    // 液态玻璃档位下 SubPageTopBarBackdrop 仅绘纯渐变，唯一液态消费者是返回按钮；
+    // 当 onBack == null 时无需分配整屏 LayerBackdrop 离屏采集层。
+    val effectiveScaffoldGlass = if (activeGlass == AppGlassEffect.Liquid && onBack == null) {
+        AppGlassEffect.Off
+    } else {
+        activeGlass
+    }
     val surfaceColor = MaterialTheme.colorScheme.surface
-    val glassState = rememberAppGlassBackdropState(backgroundColor = surfaceColor, effect = activeGlass)
+    val glassState = rememberAppGlassBackdropState(
+        backgroundColor = surfaceColor,
+        effect = effectiveScaffoldGlass,
+    )
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // SmallTopAppBar 固定内容高 56dp + 状态栏 inset，首帧即精确对齐，再经 onSizeChanged 兜底校准

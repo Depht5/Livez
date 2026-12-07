@@ -1,6 +1,7 @@
 package com.kotlin_livez.app.models.db
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverter
 import kotlinx.serialization.decodeFromString
@@ -34,7 +35,10 @@ data class FollowUserEntity(
 )
 
 /** 观看历史（Dart @HiveType(typeId: 2) History）。 */
-@Entity(tableName = "history")
+@Entity(
+    tableName = "history",
+    indices = [Index(value = ["updateTime"])],
+)
 data class HistoryEntity(
     /** id = siteId_roomId */
     @PrimaryKey val id: String,
@@ -47,7 +51,10 @@ data class HistoryEntity(
 )
 
 /** 关注标签（Dart @HiveType(typeId: 3) FollowUserTag）。 */
-@Entity(tableName = "follow_user_tag")
+@Entity(
+    tableName = "follow_user_tag",
+    indices = [Index(value = ["tag"])],
+)
 data class FollowUserTagEntity(
     @PrimaryKey val id: String,
     /** 用户自定义标签名 */

@@ -148,28 +148,80 @@ object MpvOptionsService {
     internal fun profileOptions(profile: String): Map<String, String> =
         profiles[profile] ?: profiles["balanced"] ?: emptyMap()
 
+    private val LINE_SPLIT_REGEX = Regex("\\r?\\n")
+    private val SPACE_OPTION_REGEX = Regex("^([^\\s]+)\\s+(.+)$")
+
+    /**
+     * 高危 mpv 选项黑名单：阻止通过外部同步/备份导入的 mpvAdvancedOptions 或 mpv.conf
+     * 加载脚本、重定向日志/录流文件、覆盖请求头或引入任意本地配置文件。
+     */
+    private val BLOCKED_OPTION_KEYS = setOf(
+        "script",
+        "scripts",
+        "script-opts",
+        "load-scripts",
+        "log-file",
+        "stream-dump",
+        "config-dir",
+        "http-header-fields",
+        "include",
+        "input-ipc-server",
+        "dump-stats",
+        "record-file",
+    )
+
+    internal fun isOptionAllowed(key: String): Boolean {
+        val normalized = key.trim().lowercase()
+        if (normalized.isEmpty()) return false
+        if (normalized in BLOCKED_OPTION_KEYS) return false
+        if (normalized.startsWith("script-") || normalized.startsWith("scripts-")) return false
+        return true
+    }
+
     /** 解析多行选项文本（对应 Dart parseOptions）。 */
     fun parseOptions(raw: String): Map<String, String> {
         val result = LinkedHashMap<String, String>()
-        for (rawLine in raw.split(Regex("\\r?\\n"))) {
+        for (rawLine in raw.split(LINE_SPLIT_REGEX)) {
             val line = stripComment(rawLine).trim()
             if (line.isEmpty()) continue
             val entry = parseLine(line) ?: continue
+            if (!isOptionAllowed(entry.key)) {
+                runCatching { Log.w("已拦截高危 mpv 选项：${entry.key}") }
+                continue
+            }
             result[entry.key] = entry.value
         }
         return result
     }
 
-    /** 解析 mpv.conf 文件（对应 Dart parseConfFile）。 */
+    /** 解析 mpv.conf 文件（对应 Dart parseConfFile；限制仅允许读取应用私有目录内文件）。 */
     fun parseConfFile(path: String): Map<String, String> {
-        if (path.trim().isEmpty()) return emptyMap()
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return emptyMap()
         return try {
-            val file = File(path)
-            if (!file.exists()) return emptyMap()
+            val file = File(trimmed).canonicalFile
+            if (!isConfFilePathAllowed(file)) {
+                runCatching { Log.w("已拦截非应用私有目录的 mpv.conf 路径") }
+                return emptyMap()
+            }
+            if (!file.exists() || !file.isFile) return emptyMap()
             parseOptions(file.readText())
         } catch (e: Exception) {
             Log.d("read mpv.conf failed: $e")
             emptyMap()
+        }
+    }
+
+    private fun isConfFilePathAllowed(canonicalFile: File): Boolean {
+        val ctx = com.kotlin_livez.app.di.ServiceContainer.appContextOrNull ?: return false
+        val allowedRoots = listOfNotNull(
+            runCatching { ctx.filesDir.canonicalFile }.getOrNull(),
+            runCatching { ctx.cacheDir.canonicalFile }.getOrNull(),
+        )
+        val targetPath = canonicalFile.path
+        return allowedRoots.any { root ->
+            val rootPath = root.path
+            targetPath == rootPath || targetPath.startsWith(rootPath + File.separator)
         }
     }
 
@@ -182,7 +234,7 @@ object MpvOptionsService {
                 override val value: String = normalized.substring(equalIndex + 1).trim()
             }
         }
-        val match = Regex("^([^\\s]+)\\s+(.+)$").find(normalized) ?: return null
+        val match = SPACE_OPTION_REGEX.find(normalized) ?: return null
         val key = match.groupValues[1].trim()
         val value = match.groupValues[2].trim()
         return object : Map.Entry<String, String> {

@@ -56,7 +56,7 @@ class AppSearchController(
         _searchMode.value = mode
     }
 
-    /** 发起搜索（对应 Dart doSearch）。 */
+    /** 发起搜索（对应 Dart doSearch；程序化强制刷新，避免 2s 冷却或旧请求覆盖新词）。 */
     fun doSearch(keyword: String) {
         if (keyword.isEmpty()) return
         for ((_, controller) in siteControllers) {
@@ -64,7 +64,7 @@ class AppSearchController(
             controller.keyword = keyword
             controller.setSearchMode(_searchMode.value)
         }
-        siteControllers[sites[index].id]?.refreshData()
+        siteControllers[sites[index].id]?.forceRefreshData()
     }
 
     /** 销毁全部站点列表控制器（取消在飞请求）。

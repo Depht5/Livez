@@ -12,9 +12,11 @@ import com.kotlin_livez.app.services.ProfileBackupService
 import com.kotlin_livez.app.services.ProfileImportOptions
 import com.kotlin_livez.app.services.SyncProgress
 import com.kotlin_livez.app.services.SyncProgressCallback
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,6 +99,8 @@ class RemoteSyncWebDAVController : BaseController() {
             try {
                 val value = client.ping()
                 notLogin.value = !value
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.logPrint(e)
                 notLogin.value = true
@@ -158,6 +162,8 @@ class RemoteSyncWebDAVController : BaseController() {
                     Log.d("Toast: 上传失败")
                     onComplete?.invoke(false, "上传失败")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.logPrint(e)
                 onComplete?.invoke(false, "上传失败：${e.message}")
@@ -174,9 +180,10 @@ class RemoteSyncWebDAVController : BaseController() {
     private suspend fun backupData(): ByteArray = withContext(Dispatchers.IO) {
         val db = com.kotlin_livez.app.di.ServiceContainer.dbService
         val profileMap = ProfileBackupService.exportProfileMap(db, localStorage, appSettings)
-        val profileJson = ProfileBackupService.exportProfileJson(db, localStorage, appSettings)
+        val prettyJson = Json { prettyPrint = true; prettyPrintIndent = "  " }
+        val profileJson = prettyJson.encodeToString(JsonObject.serializer(), profileMap)
         val files = LinkedHashMap<String, ByteArray>()
-        files[profileJsonName] = profileJson.toByteArray()
+        files[profileJsonName] = profileJson.toByteArray(Charsets.UTF_8)
         files[userFollowJsonName] = jsonDataBytes(buildJsonObject { put("data", profileMap["followUsers"] ?: JsonArray(emptyList())) })
         files[userTagsJsonName] = jsonDataBytes(buildJsonObject { put("data", profileMap["followUserTags"] ?: JsonArray(emptyList())) })
         files[userHistoriesJsonName] = jsonDataBytes(buildJsonObject { put("data", profileMap["histories"] ?: JsonArray(emptyList())) })
@@ -195,16 +202,10 @@ class RemoteSyncWebDAVController : BaseController() {
                 put("data", buildJsonObject { put("cookie", ServiceContainer.douyinAccount.cookie) })
             },
         )
+        // 复用 ProfileBackupService.exportSettings：剔除 WebDAV 密码、账号 Cookie 与本机设备号
         files[userSettingsJsonName] = jsonDataBytes(
             buildJsonObject {
-                put("data", buildJsonObject {
-                    // 类型化导出（同 ProfileBackupService.exportSettings，保留原生类型）
-                    for ((key, value) in localStorage.getAllSettingsTyped()) {
-                        // 本机专属配置（斗鱼设备号）不随备份上传，避免多设备共用同一 did
-                        if (key in ProfileBackupService.deviceLocalSettings) continue
-                        put(key, ProfileBackupService.settingValueToJson(value))
-                    }
-                })
+                put("data", ProfileBackupService.exportSettings(localStorage))
             },
         )
         zipBytes(files)
@@ -239,7 +240,7 @@ class RemoteSyncWebDAVController : BaseController() {
                     throw IllegalStateException("WebDAV 备份文件下载失败")
                 }
                 onProgress?.invoke(SyncProgress(stage = "正在解压备份"))
-                val entries = decodeZipEntries(data)
+                val entries = withContext(Dispatchers.IO) { decodeBackupZipEntries(data) }
                 val profileFile = entries.entries.firstOrNull { (name, _) ->
                     name == profileJsonName || name == legacyProfileJsonName
                 }
@@ -255,11 +256,15 @@ class RemoteSyncWebDAVController : BaseController() {
                                     histories = isSyncHistories.value,
                                     shields = isSyncBlockWord.value,
                                     shieldPresets = isSyncBlockWord.value,
+                                    importBilibiliAccount = isSyncBilibiliAccount.value,
+                                    importDouyinAccount = isSyncDouyinAccount.value,
                                 ),
                                 onProgress = onProgress?.let { cb -> SyncProgressCallback { cb(it) } },
                             )
                         }
                         Log.d("已同步完整配置包：${summary.message}")
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.logPrint(e)
                         throw e
@@ -278,28 +283,13 @@ class RemoteSyncWebDAVController : BaseController() {
                 lastRecoverTime.value = parseTime(recoverTime)
                 localStorage.setValue(LocalStorageService.kWebDAVLastRecoverTime, recoverTime)
                 onComplete?.invoke(true, "同步完成")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.logPrint(e)
                 onComplete?.invoke(false, "恢复失败：${e.message}")
             }
         }
-    }
-
-    /** 解压 zip（对应 Dart _decodeWebDavBackupArchive → archive 遍历）。 */
-    private fun decodeZipEntries(data: ByteArray): Map<String, ByteArray> {
-        val result = LinkedHashMap<String, ByteArray>()
-        ZipInputStream(data.inputStream()).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory) {
-                    val bytes = zis.readBytes()
-                    result[entry.name] = bytes
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
-            }
-        }
-        return result
     }
 
     /** 分项恢复（对应 Dart _recovery）。 */
@@ -370,22 +360,28 @@ class RemoteSyncWebDAVController : BaseController() {
             name == userSettingsJsonName -> {
                 try {
                     val obj = jsonData as? JsonObject ?: return
-                    // 全量恢复会 clearAllSettings()：先缓存本机专属配置（斗鱼设备号）的现值
+                    // 仅清理可导入设置，保留 WebDAV 凭据、账号凭据与本机设备号
                     val localDeviceSettings = ProfileBackupService.cacheDeviceLocalSettings(localStorage)
-                    localStorage.clearAllSettings()
+                    val clearable = localStorage.getAllSettings().keys.filter {
+                        it !in ProfileBackupService.excludedSettings &&
+                            it !in ProfileBackupService.deviceLocalSettings
+                    }
+                    if (clearable.isNotEmpty()) {
+                        localStorage.deleteAllSettings(clearable)
+                    }
                     val values = LinkedHashMap<String, Any>()
                     for ((key, value) in obj) {
-                        // 过滤云端传入的本机专属配置，避免覆盖本机设备号
+                        if (key in ProfileBackupService.excludedSettings) continue
                         if (key in ProfileBackupService.deviceLocalSettings) continue
-                        if (value is JsonPrimitive) {
-                            values[key] = value.content
-                        }
+                        values[key] = ProfileBackupService.jsonSettingValue(value)
                     }
                     // 把本机缓存值写回（未缓存则保持“无值”，由账号服务重新生成）
                     values.putAll(localDeviceSettings)
                     localStorage.putAllSettings(values)
                     appSettings.reloadFromStorage()
                     Log.d("已同步用户设置")
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.logPrint(e)
                 }
@@ -427,6 +423,59 @@ class RemoteSyncWebDAVController : BaseController() {
     fun changeIsSyncDouyinAccount() {
         isSyncDouyinAccount.value = !isSyncDouyinAccount.value
     }
+
+    fun dispose() {
+        scope.cancel()
+    }
+}
+
+/**
+ * 安全解压 WebDAV 备份 zip：
+ * - 限制条目数上限（防大量空条目）；
+ * - 限制单条目与总解压体积上限（防 Zip Bomb OOM）；
+ * - 拒绝含路径穿越的条目名。
+ */
+internal fun decodeBackupZipEntries(
+    data: ByteArray,
+    maxEntries: Int = 32,
+    maxEntryBytes: Long = 20L * 1024 * 1024,
+    maxTotalBytes: Long = 50L * 1024 * 1024,
+): Map<String, ByteArray> {
+    val result = LinkedHashMap<String, ByteArray>()
+    var entryCount = 0
+    var totalBytes = 0L
+    val buffer = ByteArray(8 * 1024)
+    ZipInputStream(data.inputStream()).use { zis ->
+        var entry = zis.nextEntry
+        while (entry != null) {
+            entryCount++
+            if (entryCount > maxEntries) {
+                throw IllegalArgumentException("备份压缩包条目过多（超过 $maxEntries 项）")
+            }
+            val name = entry.name
+            if (name.contains("..") || name.startsWith("/") || name.startsWith("\\")) {
+                throw IllegalArgumentException("备份压缩包包含非法路径：$name")
+            }
+            if (!entry.isDirectory) {
+                val out = ByteArrayOutputStream()
+                var entryBytes = 0L
+                while (true) {
+                    val read = zis.read(buffer)
+                    if (read < 0) break
+                    entryBytes += read
+                    totalBytes += read
+                    if (entryBytes > maxEntryBytes || totalBytes > maxTotalBytes) {
+                        throw IllegalArgumentException("备份压缩包解压体积超限")
+                    }
+                    out.write(buffer, 0, read)
+                }
+                result[name] = out.toByteArray()
+            }
+            zis.closeEntry()
+            entry = zis.nextEntry
+        }
+    }
+    return result
 }
 
 /** 时间格式化（对应 Dart Utils.parseTime）。 */

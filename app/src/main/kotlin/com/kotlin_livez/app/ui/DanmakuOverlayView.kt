@@ -193,8 +193,14 @@ class DanmakuOverlayView @JvmOverloads constructor(
      */
     private val inFlightEmojiUrls = HashSet<String>()
 
-    /** [emojiCache] 与 [inFlightEmojiUrls] 的统一锁（读写在哪个线程发生不确定，必须全部持锁）。 */
+    /** 在途 Coil 表情请求句柄：离房/清空时统一取消，杜绝脱离窗口后仍持有 View/Activity 上下文。 */
+    private val inFlightEmojiDisposables = HashMap<String, coil.request.Disposable>()
+
+    /** [emojiCache]、[inFlightEmojiUrls] 与 [inFlightEmojiDisposables] 的统一锁。 */
     private val emojiCacheLock = Any()
+
+    /** onDraw 贴图复用 Paint：用于实时应用不透明度，拖动不透明度滑条零位图重建。 */
+    private val bitmapDrawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     /* ---------- 绘制几何缓存（设置/视口变化才重算，onDraw 零分配的前提） ---------- */
 
@@ -270,6 +276,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
     fun clear() {
         pendingRunnables.forEach { mainHandler.removeCallbacks(it) }
         pendingRunnables.clear()
+        cancelInFlightEmojiRequests()
         // 回收点 ②：清空（切房间/关弹幕）—— 逐条回收单条位图缓存
         for (t in items) recycleItemBitmap(t)
         items.clear()
@@ -281,7 +288,26 @@ class DanmakuOverlayView @JvmOverloads constructor(
     fun release() {
         released = true
         clear()
+        synchronized(emojiCacheLock) {
+            emojiCache.clear()
+        }
         clearBitmapPool()
+    }
+
+    private fun cancelInFlightEmojiRequests() {
+        val toDispose: List<coil.request.Disposable> = synchronized(emojiCacheLock) {
+            if (inFlightEmojiDisposables.isEmpty()) {
+                inFlightEmojiUrls.clear()
+                return
+            }
+            val copy = inFlightEmojiDisposables.values.toList()
+            inFlightEmojiDisposables.clear()
+            inFlightEmojiUrls.clear()
+            copy
+        }
+        for (disposable in toDispose) {
+            runCatching { disposable.dispose() }
+        }
     }
 
     /* ---------- 弹幕入轨 ---------- */
@@ -320,7 +346,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
         key = key * 31 + appSettings.danmuSize.value.toRawBits()
         key = key * 31 + appSettings.danmuStrokeWidth.value.toRawBits()
         key = key * 31 + appSettings.danmuFontWeight.value
-        key = key * 31 + appSettings.danmuOpacity.value.toRawBits()
+        // 注：danmuOpacity 不入键 —— 位图始终以全不透明光栅化，绘制时由 bitmapDrawPaint.alpha 实时生效，
+        // 拖动不透明度滑条无需重建任何位图。
         key = key * 31 + appSettings.danmuArea.value.toRawBits()
         key = key * 31 + appSettings.danmuLineCount.value
         key = key * 31 + (if (appSettings.danmuRenderEmoji.value) 1 else 0)
@@ -615,32 +642,52 @@ class DanmakuOverlayView @JvmOverloads constructor(
      * （[buildItemBitmap] 的光栅与 onDraw 回退路径），硬件位图会被软件绘制拒绝。
      */
     private fun ensureEmojiPreload(url: String) {
+        if (released || !isAttachedToWindow) return
         // 去重：已缓存 或 同一 url 已在飞 → 直接返回（两套集合同锁，见 inFlightEmojiUrls）
         synchronized(emojiCacheLock) {
             if (emojiCache.containsKey(url) || !inFlightEmojiUrls.add(url)) return
         }
-        val request = ImageRequest.Builder(context)
+        val appCtx = context.applicationContext
+        val request = ImageRequest.Builder(appCtx)
             .data(url)
             .allowHardware(false)
             .target(
                 onSuccess = { drawable ->
                     // Coil target 回调在主线程（RealImageLoader 在 Dispatchers.Main.immediate 上分发）
                     val bitmap = (drawable as? BitmapDrawable)?.bitmap
-                    synchronized(emojiCacheLock) { inFlightEmojiUrls.remove(url) }
-                    if (bitmap != null) {
-                        synchronized(emojiCacheLock) { emojiCache[url] = bitmap }
+                    synchronized(emojiCacheLock) {
+                        inFlightEmojiUrls.remove(url)
+                        inFlightEmojiDisposables.remove(url)
+                        if (bitmap != null && !released && isAttachedToWindow) {
+                            emojiCache[url] = bitmap
+                        }
+                    }
+                    if (bitmap != null && !released && isAttachedToWindow) {
                         // 重算引用该表情的弹幕宽度 + 重建其位图 + 重绘，合并到这一处
-                        //（原实现的 mainHandler.post { invalidate() } 一并并入）
                         onEmojiLoaded(url, bitmap)
                     }
                 },
                 onError = {
                     // 加载失败：只清在飞标记（后续该 url 可再次尝试；绘制仍走占位块）
-                    synchronized(emojiCacheLock) { inFlightEmojiUrls.remove(url) }
+                    synchronized(emojiCacheLock) {
+                        inFlightEmojiUrls.remove(url)
+                        inFlightEmojiDisposables.remove(url)
+                    }
                 },
             )
             .build()
-        coil.Coil.imageLoader(context).enqueue(request)
+        val disposable = coil.Coil.imageLoader(appCtx).enqueue(request)
+        var shouldDisposeImmediately = false
+        synchronized(emojiCacheLock) {
+            if (released || !isAttachedToWindow || !inFlightEmojiUrls.contains(url)) {
+                shouldDisposeImmediately = true
+            } else {
+                inFlightEmojiDisposables[url] = disposable
+            }
+        }
+        if (shouldDisposeImmediately) {
+            runCatching { disposable.dispose() }
+        }
     }
 
     /**
@@ -666,8 +713,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
             if (!hit) continue
             // 总宽重算（片段宽可能变大或变小）
             t.measuredWidth = t.segments.sumOf { it.width.toDouble() }.toFloat()
-            // 位图内容已变（表情就位）→ 作废重建（旧位图丢引用交 GC：不在三个回收点内）
-            dropItemBitmap(t)
+            // 位图内容已变（表情就位）→ 延后一帧归还旧位图至分桶池并重建
+            recycleItemBitmap(t)
             ensureItemBitmap(t)
         }
         invalidate()
@@ -762,11 +809,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
         if (bitmap != null && item.cachedBitmapGeneration == geometryGeneration) return true
         if (bitmap == null && item.bitmapAttemptGeneration == geometryGeneration) return false
         if (bitmap != null) {
-            // 代次不符：旧位图不再可用。这里**只丢引用不回收** —— 本路径不在
-            // design §2.3 的三个回收点（出屏 / clear / onDetachedFromWindow）内，
-            // 而条目仍在屏上，旧位图刚被上一帧录制引用过，立即 recycle 会与
-            // 录制的帧竞争（见 [recycleLater]）；交 GC 回收最安全。
-            dropItemBitmap(item)
+            // 代次不符：旧位图延后一帧归还分桶池（recycleLater 通过 mainHandler.post 避开同帧 RenderNode 竞争）
+            recycleItemBitmap(item)
         }
         // 标记"本代次已尝试"（必须在 dropItemBitmap 之后赋值，否则会被它清掉 →
         // 超长/构建失败的条目会每帧重试）
@@ -859,9 +903,11 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 heightPx,
                 ceil(geomTrackPitchPx * 1.25f).toInt().coerceAtLeast(32),
             )
-            Bitmap.createBitmap(newWidth, newHeight, Bitmap.Config.ARGB_8888)
+            runCatching { Bitmap.createBitmap(newWidth, newHeight, Bitmap.Config.ARGB_8888) }
+                .getOrNull() ?: return null
         }
-        val alpha = (appSettings.danmuOpacity.value.coerceIn(0f, 1f) * 255f).toInt()
+        // 位图以满不透明 255 光栅化，整体不透明度在 onDraw 贴图阶段经 bitmapDrawPaint.alpha 实时生效
+        val alpha = 255
 
         fillPaint.color = item.color
         fillPaint.alpha = alpha
@@ -905,16 +951,18 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 x += seg.width
             } else if (seg.imageUrl != null) {
                 val bmp = seg.bitmap ?: synchronized(emojiCacheLock) { emojiCache[seg.imageUrl] }
+                val imgLeft = x + seg.gapBefore
+                val imgRight = x + seg.width
                 if (bmp != null) {
-                    // 图片底边对齐文本基线：top = 基线 - imageHeight
+                    // 图片底边对齐文本基线：top = 基线 - imageHeight，左侧按 gapBefore 留出间距避免拉伸表情
                     val top = baseY - seg.imageHeight
-                    emojiDstRect.set(x, top, x + seg.width, top + seg.imageHeight)
+                    emojiDstRect.set(imgLeft, top, imgRight, top + seg.imageHeight)
                     canvas.drawBitmap(bmp, null, emojiDstRect, fillPaint)
                 } else {
                     // 未加载完成：绘制占位块（半透明灰，保持既有观感）
                     fillPaint.style = Paint.Style.FILL
                     fillPaint.color = emojiPlaceholderColor
-                    canvas.drawRect(x, baseY - seg.imageHeight, x + seg.width, baseY, fillPaint)
+                    canvas.drawRect(imgLeft, baseY - seg.imageHeight, imgRight, baseY, fillPaint)
                     // 复位：占位块改过 color（连带 alpha），后续片段必须回到该项色值与整体不透明度
                     fillPaint.style = Paint.Style.FILL
                     fillPaint.color = item.color
@@ -998,7 +1046,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 lastFrameTime = now
                 return@addUpdateListener
             }
-            val dtSec = (now - lastFrameTime) / 1_000_000_000f
+            // 钳制单帧步长上限（0.1s）：避免 GC 卡顿或前后台切换后一帧内全部弹幕瞬移消失
+            val dtSec = ((now - lastFrameTime) / 1_000_000_000f).coerceIn(0f, 0.1f)
             lastFrameTime = now
             step(dtSec)
         }
@@ -1089,15 +1138,16 @@ class DanmakuOverlayView @JvmOverloads constructor(
         // 弹幕疏朗；行数与视口上限一致时行距 ≈ 行高。
         // 正常动画帧已在 step() 中刷新过几何，这里只在从未刷新（key == 0）时兜底，
         // 避免同一帧算两次。
-        if (geometryKey == 0L) refreshGeometryIfNeeded()
+        if (geometryKey == Long.MIN_VALUE) refreshGeometryIfNeeded()
         val opacity = (appSettings.danmuOpacity.value.coerceIn(0f, 1f) * 255f).toInt()
+        bitmapDrawPaint.alpha = opacity
 
         // 每帧每条：**1 次 drawBitmap**（描边 + 填充 + 已就绪表情在入轨/表情就绪时已烘进位图）。
         // 位图缺失或失效（超长弹幕、构建失败、几何刚变化）→ 原位逐片段绘制回退路径。
         for (t in items) {
             val bitmap = t.cachedBitmap
             if (bitmap != null && t.cachedBitmapGeneration == geometryGeneration) {
-                canvas.drawBitmap(bitmap, t.x, t.cachedTop, null)
+                canvas.drawBitmap(bitmap, t.x, t.cachedTop, bitmapDrawPaint)
             } else {
                 drawItemInline(canvas, t, opacity)
             }
@@ -1105,8 +1155,11 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
-        // 回收点 ③：脱离窗口（离房/视图销毁）—— 清空轨道并回收全部单条位图与复用池
+        // 回收点 ③：脱离窗口（离房/视图销毁）—— 清空轨道、取消在途表情请求并回收全部位图与复用池
         clear()
+        synchronized(emojiCacheLock) {
+            emojiCache.clear()
+        }
         clearBitmapPool()
         super.onDetachedFromWindow()
     }

@@ -36,20 +36,28 @@ object Router {
     /**
      * Compose 路由跳转：navController 为空时（非 MainActivity 宿主场景）仅记日志丢弃；
      * 节流窗口内的重复导航忽略（防快速双击叠开两次页面）。
+     * 返回 true 表示本次确实发起了导航。
      */
-    fun navigate(route: String) {
+    fun navigate(route: String): Boolean {
         val nc = navController
         if (nc == null) {
             Log.d("路由：navController 未注入，route=$route 已忽略")
-            return
+            return false
         }
         val now = SystemClock.elapsedRealtime()
         if (now - lastNavigateElapsed < navigateThrottleMs) {
             Log.d("路由：节流窗口内忽略重复导航 route=$route")
-            return
+            return false
         }
         lastNavigateElapsed = now
         nc.navigate(route)
+        return true
+    }
+
+    /** 检查当前是否满足导航条件（避免在被节流丢弃的跳转前污染转场种子等前置状态）。 */
+    private fun canNavigateNow(): Boolean {
+        if (navController == null) return false
+        return SystemClock.elapsedRealtime() - lastNavigateElapsed >= navigateThrottleMs
     }
 
     /** 由 MainActivity/Application 在启动时注入。 */
@@ -69,11 +77,18 @@ object Router {
         Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show()
     }
 
-    /** 用系统浏览器打开外部链接（无浏览器/被策略拦截时 toast 提示，不让用户点了没反应）。 */
+    /** 用系统浏览器打开外部链接（仅放行 http/https；无浏览器/被策略拦截时 toast 提示）。 */
     fun openUrl(url: String) {
         val ctx = appContext ?: return
-        Log.d("路由：打开外部链接 $url")
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val uri = runCatching { Uri.parse(url.trim()) }.getOrNull()
+        val scheme = uri?.scheme?.lowercase()
+        if (uri == null || (scheme != "http" && scheme != "https")) {
+            Log.w("路由：已拦截非 http(s) 外部链接 scheme=$scheme")
+            toast("不支持打开此链接")
+            return
+        }
+        Log.d("路由：打开外部链接 $uri")
+        val intent = Intent(Intent.ACTION_VIEW, uri)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { ctx.startActivity(intent) }
             .onFailure { toast("无法打开链接：$url") }
@@ -93,6 +108,10 @@ object Router {
         userName: String = "",
         userAvatar: String = "",
     ) {
+        if (!canNavigateNow()) {
+            Log.d("路由：节流窗口或未就绪，跳过打开直播间 site=${site.id} roomId=$roomId")
+            return
+        }
         Log.d("路由：打开直播间 site=${site.id} roomId=$roomId")
         // 先标记本次转场房间：列表卡片据此按需挂载共享元素（未命中的卡片 0 节点），
         // 同时把卡片元数据带进直播间；标记必须早于 navigate 的第一次组合。

@@ -62,77 +62,82 @@ fun QRLoginScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 
     AppPageScaffold(
         title = "B 站扫码登录",
-        onBack = { Router.back() },
+        onBack = onBack,
         modifier = modifier,
     ) { topBarPadding ->
-        // 状态区：占满剩余高度并垂直居中
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = topBarPadding)
                 .navigationBarsPadding(),
-            contentAlignment = Alignment.Center,
         ) {
-            when (status) {
-                QRStatus.loading -> AppLoadingIndicator(
-                    size = 32.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-
-                QRStatus.failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "二维码加载失败",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
+            // 状态区：占满剩余高度并垂直居中
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                when (status) {
+                    QRStatus.loading -> AppLoadingIndicator(
+                        size = 32.dp,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    TextButton(onClick = { controller.loadQRCode() }) {
-                        Text(text = "重试", fontSize = 14.sp)
+
+                    QRStatus.failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "二维码加载失败",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        TextButton(onClick = { controller.loadQRCode() }) {
+                            Text(text = "重试", fontSize = 14.sp)
+                        }
                     }
-                }
 
-                QRStatus.expired -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "二维码已失效",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    TextButton(onClick = { controller.loadQRCode() }) {
-                        Text(text = "刷新二维码", fontSize = 14.sp)
+                    QRStatus.expired -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "二维码已失效",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        TextButton(onClick = { controller.loadQRCode() }) {
+                            Text(text = "刷新二维码", fontSize = 14.sp)
+                        }
                     }
-                }
 
-                QRStatus.unscanned, QRStatus.scanned -> Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    QrCodeImage(content = qrcodeUrl, size = 220.dp)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = if (status == QRStatus.scanned) {
-                            "已扫描，请在手机上确认登录"
-                        } else {
-                            "请使用手机 B 站扫描二维码"
-                        },
-                        fontSize = 14.sp,
-                        color = if (status == QRStatus.scanned) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
+                    QRStatus.unscanned, QRStatus.scanned -> Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        QrCodeImage(content = qrcodeUrl, size = 220.dp)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = if (status == QRStatus.scanned) {
+                                "已扫描，请在手机上确认登录"
+                            } else {
+                                "请使用手机 B 站扫描二维码"
+                            },
+                            fontSize = 14.sp,
+                            color = if (status == QRStatus.scanned) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
                 }
             }
-        }
 
-        // 底部说明（对齐上游 qr_login_page.dart）
-        Text(
-            text = "请使用哔哩哔哩手机客户端扫描二维码登录",
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 16.dp)
-                .navigationBarsPadding(),
-        )
+            // 底部说明（对齐上游 qr_login_page.dart）
+            Text(
+                text = "请使用哔哩哔哩手机客户端扫描二维码登录",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+            )
+        }
     }
 }

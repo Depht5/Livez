@@ -82,6 +82,8 @@ open class BasePageController<T> : BaseController() {
 
     private var lastRefreshAt: Long? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var loadJob: Job? = null
+    private var requestGeneration: Long = 0L
 
     /** 刷新（对应 Dart refreshData）。 */
     open fun refreshData() {
@@ -94,13 +96,25 @@ open class BasePageController<T> : BaseController() {
         this.lastRefreshAt = now
         currentPage = 1
         list.value = emptyList()
-        loadData()
+        loadData(cancelInFlight = true)
+    }
+
+    /** 程序化强制刷新（如快速连续搜索或历史删除）：跳过 2s 冷却并取消旧在途请求防陈旧结果覆写。 */
+    fun forceRefreshData() {
+        lastRefreshAt = System.currentTimeMillis()
+        currentPage = 1
+        list.value = emptyList()
+        loadData(cancelInFlight = true)
     }
 
     /** 加载数据（对应 Dart loadData）。 */
-    fun loadData() {
-        if (loading) return
-        scope.launch {
+    fun loadData(cancelInFlight: Boolean = false) {
+        if (loading) {
+            if (!cancelInFlight) return
+            loadJob?.cancel()
+        }
+        val gen = ++requestGeneration
+        loadJob = scope.launch {
             try {
                 loading = true
                 pageError.value = false
@@ -111,6 +125,7 @@ open class BasePageController<T> : BaseController() {
 
                 // 网络/数据库调用统一放 IO 线程（OkHttp 阻塞式）
                 val result = withContext(Dispatchers.IO) { getData(page, pageSize) }
+                if (gen != requestGeneration) return@launch
                 if (page == 1) {
                     list.value = result
                 } else {
@@ -126,11 +141,17 @@ open class BasePageController<T> : BaseController() {
                         pageEmpty.value = true
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                handleError(e, showPageError = currentPage == 1)
+                if (gen == requestGeneration) {
+                    handleError(e, showPageError = currentPage == 1)
+                }
             } finally {
-                loading = false
-                pageLoading.value = false
+                if (gen == requestGeneration) {
+                    loading = false
+                    pageLoading.value = false
+                }
             }
         }
     }

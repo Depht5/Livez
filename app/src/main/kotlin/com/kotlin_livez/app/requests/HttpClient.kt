@@ -3,7 +3,12 @@ package com.kotlin_livez.app.requests
 import com.kotlin_livez.app.app.Log
 import com.kotlin_livez.core.common.HttpLogSanitizer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import okhttp3.FormBody
 import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaType
@@ -24,6 +29,10 @@ class HttpClient private constructor() {
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
+
+    /** 供应用内其他服务通过 newBuilder() 复用同一连接池与调度线程池。 */
+    val okHttpClient: OkHttpClient
+        get() = client
 
     /** GET 请求，返回字符串（对应 Dart getText）。 */
     fun getText(
@@ -91,8 +100,9 @@ class HttpClient private constructor() {
     ): Int {
         try {
             val request = buildRequest("HEAD", url, queryParameters, header, null)
+            val start = System.currentTimeMillis()
             client.newCall(request).execute().use { response ->
-                logResponse("HEAD", response.code, url, System.currentTimeMillis())
+                logResponse("HEAD", response.code, url, start)
                 return response.code
             }
         } catch (e: Exception) {
@@ -144,7 +154,7 @@ class HttpClient private constructor() {
         if (queryParameters.isEmpty()) return url
         val separator = if (url.contains("?")) "&" else "?"
         return url + separator + queryParameters.entries.joinToString("&") { (k, v) ->
-            "$k=${java.net.URLEncoder.encode(v?.toString().orEmpty(), "UTF-8")}"
+            "${java.net.URLEncoder.encode(k, "UTF-8")}=${java.net.URLEncoder.encode(v?.toString().orEmpty(), "UTF-8")}"
         }
     }
 
@@ -173,22 +183,23 @@ class HttpClient private constructor() {
         }
     }
 
-    private fun buildJson(data: Map<*, *>): String {
-        val sb = StringBuilder("{")
-        var first = true
-        data.forEach { (k, v) ->
-            if (!first) sb.append(",")
-            first = false
-            sb.append("\"").append(k).append("\":")
-            sb.append(when (v) {
-                is Number -> v.toString()
-                is Boolean -> v.toString()
-                null -> "null"
-                else -> "\"" + v.toString().replace("\"", "\\\"") + "\""
-            })
+    private fun buildJson(data: Map<*, *>): String =
+        Json.encodeToString(JsonElement.serializer(), toJsonElement(data))
+
+    private fun toJsonElement(value: Any?): JsonElement = when (value) {
+        null -> JsonNull
+        is JsonElement -> value
+        is Boolean -> JsonPrimitive(value)
+        is Number -> JsonPrimitive(value)
+        is String -> JsonPrimitive(value)
+        is Map<*, *> -> buildJsonObject {
+            value.forEach { (k, v) ->
+                if (k != null) put(k.toString(), toJsonElement(v))
+            }
         }
-        sb.append("}")
-        return sb.toString()
+        is Iterable<*> -> JsonArray(value.map { toJsonElement(it) })
+        is Array<*> -> JsonArray(value.map { toJsonElement(it) })
+        else -> JsonPrimitive(value.toString())
     }
 
     private fun parseJson(text: String): JsonElement? {

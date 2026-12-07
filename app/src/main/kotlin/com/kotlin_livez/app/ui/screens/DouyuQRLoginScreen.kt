@@ -60,81 +60,86 @@ fun DouyuQRLoginScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 
     AppPageScaffold(
         title = "斗鱼账号登录",
-        onBack = { Router.back() },
+        onBack = onBack,
         modifier = modifier,
     ) { topBarPadding ->
-        // 状态区：占满剩余高度并垂直居中
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = topBarPadding)
                 .navigationBarsPadding(),
-            contentAlignment = Alignment.Center,
         ) {
-            when (status) {
-                DouyuQRStatus.Loading -> AppLoadingIndicator(
-                    size = 32.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-
-                DouyuQRStatus.Failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "二维码加载失败",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
+            // 状态区：占满剩余高度并垂直居中
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                when (status) {
+                    DouyuQRStatus.Loading -> AppLoadingIndicator(
+                        size = 32.dp,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    TextButton(onClick = { controller.loadQrCode() }) {
-                        Text(text = "重试", fontSize = 14.sp)
+
+                    DouyuQRStatus.Failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "二维码加载失败",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        TextButton(onClick = { controller.loadQrCode() }) {
+                            Text(text = "重试", fontSize = 14.sp)
+                        }
                     }
-                }
 
-                DouyuQRStatus.Expired -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "二维码已失效",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    TextButton(onClick = { controller.loadQrCode() }) {
-                        Text(text = "刷新二维码", fontSize = 14.sp)
+                    DouyuQRStatus.Expired -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "二维码已失效",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        TextButton(onClick = { controller.loadQrCode() }) {
+                            Text(text = "刷新二维码", fontSize = 14.sp)
+                        }
                     }
-                }
 
-                DouyuQRStatus.Unscanned, DouyuQRStatus.Scanned -> Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    QrCodeImage(content = qrContent, size = 220.dp)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = if (status == DouyuQRStatus.Scanned) {
-                            "已扫描，请在斗鱼 APP 内确认登录"
-                        } else {
-                            "请使用斗鱼 APP 扫描二维码"
-                        },
-                        fontSize = 14.sp,
-                        color = if (status == DouyuQRStatus.Scanned) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
+                    DouyuQRStatus.Unscanned, DouyuQRStatus.Scanned -> Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        QrCodeImage(content = qrContent, size = 220.dp)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = if (status == DouyuQRStatus.Scanned) {
+                                "已扫描，请在斗鱼 APP 内确认登录"
+                            } else {
+                                "请使用斗鱼 APP 扫描二维码"
+                            },
+                            fontSize = 14.sp,
+                            color = if (status == DouyuQRStatus.Scanned) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
                 }
             }
-        }
 
-        // 底部说明（文案对齐上游 qr_login_page.dart）
-        Text(
-            text = "请使用斗鱼 APP 扫描二维码，并在 APP 内确认登录\n" +
-                "登录后 Cookie 自动续期，无需定期重新配置\n" +
-                "扫码确认在斗鱼 APP 内完成，登录凭证由斗鱼下发\n" +
-                "介意设备/位置信息记录的话，可改用手动粘贴 Cookie",
-            fontSize = 13.sp,
-            lineHeight = 20.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 16.dp)
-                .navigationBarsPadding(),
-        )
+            // 底部说明（文案对齐上游 qr_login_page.dart）
+            Text(
+                text = "请使用斗鱼 APP 扫描二维码，并在 APP 内确认登录\n" +
+                    "登录后 Cookie 自动续期，无需定期重新配置\n" +
+                    "扫码确认在斗鱼 APP 内完成，登录凭证由斗鱼下发\n" +
+                    "介意设备/位置信息记录的话，可改用手动粘贴 Cookie",
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+            )
+        }
     }
 }

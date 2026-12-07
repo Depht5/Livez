@@ -9,6 +9,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * Room 数据库 —— 对应 Dart 侧 Hive box（History / FollowUser / FollowUserTag）。
@@ -16,7 +18,7 @@ import androidx.room.TypeConverters
  */
 @Database(
     entities = [FollowUserEntity::class, HistoryEntity::class, FollowUserTagEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 @TypeConverters(TagConverters::class)
@@ -32,6 +34,14 @@ abstract class LiveDatabase : RoomDatabase() {
         @Volatile
         private var instance: LiveDatabase? = null
 
+        /** v1 → v2：为 history.updateTime 与 follow_user_tag.tag 补充索引，避免无损升级失败或删库。 */
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_history_updateTime` ON `history` (`updateTime`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_follow_user_tag_tag` ON `follow_user_tag` (`tag`)")
+            }
+        }
+
         fun get(context: Context): LiveDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -39,7 +49,7 @@ abstract class LiveDatabase : RoomDatabase() {
                     LiveDatabase::class.java,
                     "live_db",
                 )
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(MIGRATION_1_2)
                     .build()
                     .also { instance = it }
             }
@@ -76,6 +86,9 @@ interface FollowUserDao {
 interface HistoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: HistoryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<HistoryEntity>)
 
     @Query("SELECT * FROM history WHERE id = :id")
     suspend fun getById(id: String): HistoryEntity?

@@ -61,4 +61,28 @@ class PlaybackHttpHeadersTest {
     fun encode_trimsHeaderName() {
         assertEquals("user-agent: v", PlaybackHttpHeaders.encode(mapOf(" user-agent " to "v")))
     }
+
+    @Test
+    fun encode_stripsCrlfAndNullFromValues() {
+        val encoded = PlaybackHttpHeaders.encode(
+            mapOf("cookie" to "a=1\r\nX-Injected: evil\nsecond\u0000"),
+        )
+        assertFalse("值内不得残留 CR/LF", encoded.contains('\r') || encoded.contains('\n'))
+        assertFalse("值内不得残留 NUL", encoded.contains('\u0000'))
+        assertEquals("cookie: a=1X-Injected: evilsecond", encoded)
+    }
+
+    @Test
+    fun encode_skipsInvalidHeaderNames() {
+        val encoded = PlaybackHttpHeaders.encode(
+            linkedMapOf(
+                "bad,name" to "v1",
+                "bad:name" to "v2",
+                "bad\r\nname" to "v3",
+                "bad name" to "v4",
+                "referer" to "https://live.bilibili.com",
+            ),
+        )
+        assertEquals("referer: https://live.bilibili.com", encoded)
+    }
 }

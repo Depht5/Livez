@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,6 +57,7 @@ import com.kotlin_livez.app.services.ConnectedPeer
 import com.kotlin_livez.app.services.SyncService
 import com.kotlin_livez.app.ui.PortraitCaptureActivity
 import com.kotlin_livez.app.ui.Router
+import com.kotlin_livez.app.ui.components.AppActionDialog
 import com.kotlin_livez.app.ui.components.AppInfoDialog
 import com.kotlin_livez.app.ui.components.AppLoadingIndicator
 import com.kotlin_livez.app.ui.components.AppModalBottomSheet
@@ -96,9 +98,11 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         onDispose { controller.dispose() }
     }
     val addressText by controller.addressText.collectAsStateWithLifecycle()
+    val pairingCodeText by controller.pairingCodeText.collectAsStateWithLifecycle()
     val scanClients by controller.scanClients.collectAsStateWithLifecycle()
     // 连接提示卡数据（接收端视角）：对端 GET /info 时由 SyncService 登记
     val connectedPeers by SyncService.connectedPeers.collectAsStateWithLifecycle()
+    val localSessionToken by SyncService.sessionToken.collectAsStateWithLifecycle()
 
     // 退场内容冻结（第一轮反馈：对端断开时列表先随状态瞬间清空、空壳再收缩，观感是
     // 闪烁卡顿而非淡出）：AnimatedVisibility 退场期间内容仍随状态重组，须以「最后一帧
@@ -112,11 +116,15 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     var connecting by remember { mutableStateOf(false) }
     var connectError by remember { mutableStateOf<String?>(null) }
     var lastConnectError by remember { mutableStateOf("") }
-    if (connectError != null) lastConnectError = connectError.orEmpty()
     var showInfo by remember { mutableStateOf(false) }
     var pickerAddresses by remember { mutableStateOf<List<String>?>(null) }
     var lastPickerAddresses by remember { mutableStateOf<List<String>>(emptyList()) }
-    if (pickerAddresses != null) lastPickerAddresses = pickerAddresses.orEmpty()
+    var pendingDiscoveredClient by remember { mutableStateOf<com.kotlin_livez.app.services.SyncClient?>(null) }
+    var dialogPairingCode by remember { mutableStateOf("") }
+    SideEffect {
+        if (connectError != null) lastConnectError = connectError.orEmpty()
+        if (pickerAddresses != null) lastPickerAddresses = pickerAddresses.orEmpty()
+    }
 
     // 对端连接时自动关闭二维码弹层（用户决策 task 10-25-lan-sync-polish）：监听已连接地址集合的
     // 新增；仅新增时关闭（TTL 过期移除不触发）
@@ -142,15 +150,15 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     // 相机权限：拒绝时 toast 引导（zxing 库不会自行申请，须调用方先拿到授权）
     val context = LocalContext.current
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        // 结果分流（对齐 Dart toScanQr；6 位房间号分支已随远程同步移除）：
-        // 多地址（; 分隔）→ 选择弹层；单地址 → 回填输入框（不自动连接）
+        // 解析含配对码的同步二维码：自动回填配对码与地址（多地址时弹选择）
         val content = result.contents
         if (!content.isNullOrBlank()) {
-            val list = LocalSyncController.splitScanAddresses(content)
-            if (list.size >= 2) {
-                pickerAddresses = list
+            val parsed = LocalSyncController.parseSyncQrPayload(content)
+            parsed.token?.let { controller.pairingCodeText.value = it }
+            if (parsed.addresses.size >= 2) {
+                pickerAddresses = parsed.addresses
             } else {
-                list.firstOrNull()?.let { controller.addressText.value = it }
+                parsed.addresses.firstOrNull()?.let { controller.addressText.value = it }
             }
         }
     }
@@ -184,28 +192,50 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 
-    /** 连接成功 → 进设备页；失败 → 长 toast 文案弹窗（对齐 Dart connectClient）。 */
-    fun connectTo(address: String? = null) {
+    /** 连接成功 → 进设备页；失败 → 弹窗提示。 */
+    fun navigateToDevice(address: String, port: Int, token: String) {
+        val encodedAddr = android.net.Uri.encode(address)
+        val encodedToken = android.net.Uri.encode(token)
+        Router.navigate("syncdevice/$encodedAddr/$port?token=$encodedToken")
+    }
+
+    fun connectTo(address: String? = null, token: String? = null) {
         connecting = true
         controller.connect(
             onSuccess = { client, _ ->
                 connecting = false
-                Router.navigate("syncdevice/${android.net.Uri.encode(client.address)}/${client.port}")
+                navigateToDevice(client.address, client.port, client.token)
             },
             onError = {
                 connecting = false
                 connectError = it
             },
             manualAddress = address,
+            manualToken = token,
         )
     }
-    fun connectDiscovered(client: com.kotlin_livez.app.services.SyncClient) {
+    fun connectDiscovered(client: com.kotlin_livez.app.services.SyncClient, token: String? = null) {
+        val effectiveToken = (token ?: pairingCodeText).trim()
+        if (effectiveToken.length < 6) {
+            dialogPairingCode = effectiveToken
+            pendingDiscoveredClient = client
+            return
+        }
+        val authedClient = com.kotlin_livez.app.services.SyncClient(
+            id = client.id,
+            name = client.name,
+            address = client.address,
+            port = client.port,
+            type = client.type,
+            token = effectiveToken,
+        )
         connecting = true
         controller.connectClient(
-            client,
+            authedClient,
             onSuccess = { c, _ ->
                 connecting = false
-                Router.navigate("syncdevice/${android.net.Uri.encode(c.address)}/${c.port}")
+                controller.pairingCodeText.value = c.token
+                navigateToDevice(c.address, c.port, c.token)
             },
             onError = {
                 connecting = false
@@ -229,7 +259,7 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 .verticalScroll(rememberScrollState())
                 .padding(top = topBarPadding + 12.dp, bottom = 12.dp),
         ) {
-            // 地址输入卡：输入框（尾部扫一扫）+ 连接按钮
+            // 地址输入卡：输入框（尾部扫一扫）+ 6 位配对码 + 连接按钮
             SettingGroupCard {
                 Column(modifier = Modifier.padding(12.dp)) {
                     AppTextField(
@@ -237,13 +267,37 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         onValueChange = { controller.addressText.value = it },
                         placeholder = "请输入客户端地址或扫码自动填写",
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { connectTo() }),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         trailingIcon = {
                             TextButton(onClick = { launchScan() }) { Text("扫一扫") }
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    AppTextField(
+                        value = pairingCodeText,
+                        onValueChange = { input ->
+                            controller.pairingCodeText.value =
+                                input.filter { it.isDigit() }.take(6)
+                        },
+                        placeholder = "请输入对方 6 位配对码（扫码自动填充）",
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { connectTo() }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (localSessionToken.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "本机配对码：$localSessionToken（点右上角「信息」可展示二维码）",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     AppPrimaryButton(
                         onClick = { connectTo() },
@@ -389,6 +443,47 @@ fun LocalSyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     // 本机信息弹层：二维码 + 服务状态（常驻挂载 + show 驱动 Miuix 弹性动效）
     LocalSyncInfoSheet(show = showInfo, onDismiss = { showInfo = false })
 
+    // 点击已发现设备但尚未填写 6 位配对码时，弹窗要求输入对方配对码
+    val targetDevice = pendingDiscoveredClient
+    AppActionDialog(
+        show = targetDevice != null,
+        title = "输入配对码",
+        onDismiss = { pendingDiscoveredClient = null },
+        confirmText = "连接",
+        onConfirm = {
+            val client = targetDevice ?: return@AppActionDialog
+            val code = dialogPairingCode.trim()
+            if (code.length < 6) {
+                Router.toast("请输入 6 位配对码")
+                return@AppActionDialog
+            }
+            pendingDiscoveredClient = null
+            connectDiscovered(client, token = code)
+        },
+        dismissText = "取消",
+        onDismissAction = { pendingDiscoveredClient = null },
+    ) {
+        Column {
+            Text(
+                text = "连接「${targetDevice?.name.orEmpty().ifEmpty { targetDevice?.address.orEmpty() }}」需要对方设备显示的 6 位配对码：",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            AppTextField(
+                value = dialogPairingCode,
+                onValueChange = { dialogPairingCode = it.filter { ch -> ch.isDigit() }.take(6) },
+                placeholder = "6 位数字配对码",
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
     // 扫码结果含多个地址：选择弹层
     AppModalBottomSheet(
         show = pickerAddresses != null,
@@ -429,11 +524,15 @@ private fun LocalSyncInfoSheet(show: Boolean, onDismiss: () -> Unit) {
     val httpErrorMsg by SyncService.httpErrorMsg.collectAsStateWithLifecycle()
     val udpErrorMsg by SyncService.udpErrorMsg.collectAsStateWithLifecycle()
     val ipAddress by SyncService.ipAddress.collectAsStateWithLifecycle()
+    val sessionToken by SyncService.sessionToken.collectAsStateWithLifecycle()
 
     val addresses = ipAddress.split(";")
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .map { "$it:${SyncService.httpPort}" }
+    val qrContent = remember(addresses, sessionToken) {
+        LocalSyncController.encodeSyncQrPayload(addresses, sessionToken)
+    }
 
     AppModalBottomSheet(
         show = show,
@@ -448,14 +547,24 @@ private fun LocalSyncInfoSheet(show: Boolean, onDismiss: () -> Unit) {
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
         ) {
-            if (httpRunning && addresses.isNotEmpty()) {
+            if (httpRunning && addresses.isNotEmpty() && qrContent.isNotEmpty()) {
                 // 对齐 Dart：点二维码即关闭弹层
                 QrCodeImage(
-                    content = addresses.joinToString(";"),
+                    content = qrContent,
                     size = 200.dp,
                     modifier = Modifier.clickable { onDismiss() },
                 )
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+                if (sessionToken.isNotEmpty()) {
+                    Text(
+                        text = "配对码：$sessionToken",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 2.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
             }
             if (httpRunning) {
                 Text(

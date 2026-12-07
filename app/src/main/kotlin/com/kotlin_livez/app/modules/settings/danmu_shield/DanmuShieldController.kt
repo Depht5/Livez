@@ -131,7 +131,7 @@ class DanmuShieldController(
         return success
     }
 
-    /** 重命名预设（同名覆盖需 UI 层确认，文案见 Dart 冻结值）。 */
+    /** 重命名预设（保留原预设规则，同名覆盖需 UI 层确认，文案见 Dart 冻结值）。 */
     fun editPreset(originalName: String, nextName: String): Boolean {
         val oldValue = originalName.trim()
         val newValue = nextName.trim()
@@ -144,13 +144,14 @@ class DanmuShieldController(
         ) {
             Log.d("Toast: 已覆盖同名预设（确认框由 UI 层弹出）")
         }
-        val success = settingsController.saveShieldPreset(newValue)
+        val success = if (oldValue.isNotEmpty()) {
+            settingsController.renameShieldPreset(oldValue, newValue)
+        } else {
+            settingsController.saveShieldPreset(newValue)
+        }
         if (!success) {
             Log.d("Toast: 更新屏蔽预设失败")
             return false
-        }
-        if (oldValue.isNotEmpty() && oldValue != newValue) {
-            settingsController.deleteShieldPreset(oldValue)
         }
         Log.d("Toast: 已更新屏蔽预设")
         return true

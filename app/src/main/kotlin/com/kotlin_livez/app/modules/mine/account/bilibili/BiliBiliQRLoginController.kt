@@ -3,19 +3,22 @@ package com.kotlin_livez.app.modules.mine.account.bilibili
 import com.kotlin_livez.app.app.Log
 import com.kotlin_livez.app.di.ServiceContainer
 import com.kotlin_livez.app.requests.HttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -70,6 +73,8 @@ class BiliBiliQRLoginController {
                 qrcodeUrl.value = data?.get("url")?.strTrim() ?: ""
                 qrStatus.value = QRStatus.unscanned
                 startPoll()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.logPrint(e)
                 onToast?.invoke(e.toString())
@@ -82,7 +87,7 @@ class BiliBiliQRLoginController {
     private fun startPoll() {
         pollJob?.cancel()
         pollJob = scope.launch {
-            while (true) {
+            while (isActive) {
                 delay(3_000)
                 pollQRStatus()
                 if (qrStatus.value == QRStatus.expired) break
@@ -97,7 +102,8 @@ class BiliBiliQRLoginController {
             when (code) {
                 0 -> {
                     if (cookies.isNotEmpty()) {
-                        Log.i(cookies)
+                        // 只记长度，避免把 SESSDATA 等敏感 Cookie 明文写入日志
+                        Log.i("[BiliBiliQRLogin] 读取到 Cookie（${cookies.length} 字符）")
                         ServiceContainer.biliBiliAccount.setCookie(cookies)
                         ServiceContainer.biliBiliAccount.loadUserInfo()
                         pollJob?.cancel()
@@ -115,6 +121,8 @@ class BiliBiliQRLoginController {
                     qrStatus.value = QRStatus.scanned
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.logPrint(e)
             onToast?.invoke(e.toString())
@@ -123,8 +131,13 @@ class BiliBiliQRLoginController {
 
     /** 单次轮询：返回 (业务 code, 合并后的 set-cookie)。 */
     private fun pollOnce(): Pair<Int, String> {
+        val url = "https://passport.bilibili.com/x/passport-login/web/qrcode/poll"
+            .toHttpUrl()
+            .newBuilder()
+            .addQueryParameter("qrcode_key", qrcodeKey)
+            .build()
         val request = Request.Builder()
-            .url("https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=$qrcodeKey")
+            .url(url)
             .build()
         client.newCall(request).execute().use { response ->
             val bodyText = response.body?.string() ?: ""
@@ -146,10 +159,13 @@ class BiliBiliQRLoginController {
         }
     }
 
-    /** 销毁（对应 Dart onClose）。 */
+    /** 销毁（对应 Dart onClose）：取消整条作用域，避免生成二维码在途返回后重启孤儿轮询。 */
     fun close() {
         pollJob?.cancel()
         pollJob = null
+        scope.cancel()
+        onToast = null
+        onExit = null
         qrcodeKey = ""
     }
 }

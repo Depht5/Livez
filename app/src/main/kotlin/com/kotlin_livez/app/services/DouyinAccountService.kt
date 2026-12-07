@@ -3,12 +3,8 @@ package com.kotlin_livez.app.services
 import com.kotlin_livez.app.app.Constant
 import com.kotlin_livez.app.app.Sites
 import com.kotlin_livez.core.site.DouyinSite
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 
 /**
  * 抖音账号服务 —— 对应 Dart `DouyinAccountService`
@@ -17,13 +13,12 @@ import kotlinx.coroutines.launch
 class DouyinAccountService(
     private val localStorage: LocalStorageService,
 ) {
-    @JvmField
+    @Volatile
     var cookie: String = ""
+        private set
 
     private val _hasCookie = MutableStateFlow(false)
     val hasCookie: StateFlow<Boolean> = _hasCookie
-
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** 对应 Dart onInit。 */
     fun init() {
@@ -41,14 +36,15 @@ class DouyinAccountService(
 
     fun setCookie(cookie: String) {
         this.cookie = cookie
-        ioScope.launch { localStorage.setValue(LocalStorageService.kDouyinCookie, cookie) }
+        // LocalStorageService 内部按单写通道顺序异步落盘，避免并发写入竞态
+        localStorage.setValue(LocalStorageService.kDouyinCookie, cookie)
         _hasCookie.value = cookie.isNotEmpty()
         setSite()
     }
 
     fun clearCookie() {
         cookie = ""
-        ioScope.launch { localStorage.setValue(LocalStorageService.kDouyinCookie, "") }
+        localStorage.setValue(LocalStorageService.kDouyinCookie, "")
         _hasCookie.value = false
         setSite()
     }

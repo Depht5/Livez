@@ -91,6 +91,7 @@ import com.kotlin_livez.app.services.SyncService
 import com.kotlin_livez.app.ui.Router
 import com.kotlin_livez.app.ui.components.AppGlassBackdropState
 import com.kotlin_livez.app.ui.components.AppGlassRole
+import com.kotlin_livez.app.ui.components.LocalSharedGlassBackdropState
 import com.kotlin_livez.app.ui.components.appGlassSource
 import com.kotlin_livez.app.ui.components.appGlassSurface
 import com.kotlin_livez.app.ui.components.performNavTabHaptic
@@ -317,18 +318,23 @@ private fun SharedTransitionScope.NavHostContent(
             LocalSyncScreen(onBack = { navController.popBackStack() })
         }
 
-        // 同步设备页（task 10-24-lan-sync-ui）：address 走 path 参数（Uri.encode 编码，
-        // NavController 解析后自动解码）；进页重取 GET /info（无状态、进程重建安全）
+        // 同步设备页（task 10-24-lan-sync-ui）：address/token 走路由参数；进页携带配对码重取 GET /info
         composable(
-            route = "syncdevice/{address}/{port}",
+            route = "syncdevice/{address}/{port}?token={token}",
             arguments = listOf(
                 navArgument("address") { type = NavType.StringType },
                 navArgument("port") { type = NavType.IntType },
+                navArgument("token") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = ""
+                },
             ),
         ) { entry ->
             SyncDeviceScreen(
                 address = entry.arguments?.getString("address").orEmpty(),
                 port = entry.arguments?.getInt("port") ?: SyncService.httpPort,
+                token = entry.arguments?.getString("token").orEmpty(),
                 onBack = { navController.popBackStack() },
             )
         }
@@ -485,12 +491,18 @@ private fun MainShell(shell: ShellState) {
             backgroundColor = MaterialTheme.colorScheme.surface,
             effect = bottomBarGlassEffect,
         )
+        // 首页(0)/关注(1)/分类(2)在开启玻璃时由内部滚动体挂载共享 appGlassSource，
+        // 供本页顶栏与外层悬浮底栏复用，避免双层全屏离屏采集；「我的」(3)无顶栏玻璃，由外层挂源。
+        val shareBodyGlassSource = bottomBarGlassEffect != AppGlassEffect.Off && currentIndex in 0..2
         Box(modifier = Modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalMainBottomOverlayPadding provides overlayBottomPadding) {
+            CompositionLocalProvider(
+                LocalMainBottomOverlayPadding provides overlayBottomPadding,
+                LocalSharedGlassBackdropState provides if (shareBodyGlassSource) bottomGlassState else null,
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .appGlassSource(bottomGlassState)
+                        .then(if (shareBodyGlassSource) Modifier else Modifier.appGlassSource(bottomGlassState))
                         .padding(bottom = contentBottomPadding),
                 ) {
                     MainTabContent(currentIndex, shell, tabStateHolder)

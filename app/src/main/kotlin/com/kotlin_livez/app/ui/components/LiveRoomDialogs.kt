@@ -262,8 +262,8 @@ fun ChatMessageActionSheet(
     val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
     val isDark = LocalAppDarkTheme.current
     var lastMessage by remember { mutableStateOf<LiveMessage?>(null) }
-    if (message != null) {
-        lastMessage = message
+    androidx.compose.runtime.SideEffect {
+        if (message != null) lastMessage = message
     }
     val displayMessage = message ?: lastMessage
 

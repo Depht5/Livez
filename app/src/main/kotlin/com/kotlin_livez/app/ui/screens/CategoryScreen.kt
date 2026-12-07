@@ -212,24 +212,25 @@ private fun CategorySiteGrid(
     val pageError by listController.pageError.collectAsStateWithLifecycle()
     val errorMsg by listController.errorMsg.collectAsStateWithLifecycle()
 
-    // 各分类的「显示全部」展开态（showAll 为 StateFlow，逐个收集；
-    // 点击「显示全部」置 true 后此处重组，行结构随之展开）
-    val showAllMap = HashMap<String, Boolean>()
-    for (cat in categories) {
-        showAllMap[cat.id] = cat.showAll.collectAsStateWithLifecycle().value
+    // 各分类的「显示全部」展开态（showAll 为 StateFlow，按索引与 id 配对收集，
+    // 避免站点接口返回空 cat.id 时多个分类互相覆盖展开态）
+    val showAllStates = categories.mapIndexed { index, cat ->
+        androidx.compose.runtime.key(cat.id, index) {
+            cat.showAll.collectAsStateWithLifecycle().value
+        }
     }
 
     // 展开后的扁平行序列（镜像现版 CategoryAdapter.submit 的 flatMap 构建逻辑）。
     // 记忆化（task 10-17-ui-power-and-recomposition-governance）：仅在分类数据或任一
     // 「显示全部」展开态变化时重建，避免每次重组都重跑 flatMap 并新建整个行序列
-    // （remember 的 key 按 equals 比较，key 里的 Map 内容不变即命中缓存）。
+    // （remember 的 key 按 equals 比较，key 里的 List 内容不变即命中缓存）。
     // 展开态必须留在 key 内：点击「显示全部」只置 showAll.value = true（置位是展开的唯一驱动，
     // 见点击处的既有 gotcha）；漏掉这个 key 会让置位后 rows 不重建，表现为「点击显示全部无效」。
-    val rows = remember(categories, showAllMap) {
-        categories.flatMap { cat ->
+    val rows = remember(categories, showAllStates) {
+        categories.flatMapIndexed { index, cat ->
             buildList {
                 add(CategoryRow.Header(cat))
-                val showAll = showAllMap[cat.id] ?: true
+                val showAll = showAllStates.getOrElse(index) { true }
                 // take15 只取一次（原实现同一分类读两次，每次都重新 take(15) 分配一个列表）
                 val take15 = cat.take15
                 val subs = if (showAll) cat.children else take15

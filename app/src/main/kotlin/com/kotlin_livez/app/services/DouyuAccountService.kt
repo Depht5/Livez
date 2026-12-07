@@ -5,12 +5,9 @@ import com.kotlin_livez.app.app.Sites
 import com.kotlin_livez.core.common.CoreLog
 import com.kotlin_livez.core.common.DouyuPassport
 import com.kotlin_livez.core.site.DouyuSite
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 import java.security.SecureRandom
 
 /**
@@ -29,43 +26,43 @@ class DouyuAccountService(
     private val localStorage: LocalStorageService,
 ) {
     /** 当前 Cookie（纯字段，与 Dart `cookie` 一致；UI 订阅 [hasCookie] 触发重组）。 */
-    // @JvmField：与下方 setCookie(...) 的 JVM 签名冲突，需抑制 getter/setter 生成
-    //（同 BiliBiliAccountService/DouyinAccountService）。
-    @JvmField
+    @Volatile
     var cookie: String = ""
+        private set
 
     /**
      * 本机稳定设备号（32 位小写 hex，持久化于 [LocalStorageService.kDouyuDeviceId]）。
      * 由 [setSite] 注入 [DouyuSite.deviceId]，用于签名 did 与 Cookie 的 dy_did/acf_did：
      * 匿名共用固定假设备号会被斗鱼判定为异常并周期性掐流。
      */
-    // @JvmField：与下方 setCookie(...) 同类问题，避免字段访问器与同名 JVM 签名冲突。
-    @JvmField
+    @Volatile
     var deviceId: String = ""
+        private set
 
     /**
      * 续期凭据 `LTP0`：扫码确认时由 Passport 下发（HttpOnly），手动 Cookie 内含则反解。
      * 与 [dyDid] 一起决定"能否在播放 Cookie 过期后自动换票"。
      */
-    @JvmField
+    @Volatile
     var ltp0: String = ""
+        private set
 
     /**
      * 续期凭据 `dy_did`：Passport 侧的设备号，**与 [deviceId] 不是同一个值**
      * （一个是斗鱼 Passport 的扫码设备身份，一个是本站用于防掐流的签名设备号）。
      */
-    @JvmField
+    @Volatile
     var dyDid: String = ""
+        private set
 
     /** 续期状态：重入保护 + 失败冷却（对应 Dart `_renewing` / `_lastRenewFailureAt`）。 */
     private val renewLock = Any()
+    private val deviceIdLock = Any()
     private var renewing = false
     private var lastRenewFailureAt = 0L
 
     private val _hasCookie = MutableStateFlow(false)
     val hasCookie: StateFlow<Boolean> = _hasCookie
-
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** 对应 Dart onInit：启动时读回本地 Cookie / 设备号 / 续期凭据并推送到站点实例。 */
     fun init() {
@@ -92,16 +89,20 @@ class DouyuAccountService(
      * 并异步持久化（对齐 Dart `DouyuAccountService` 的本机设备号语义）。
      */
     private fun ensureDeviceId(): String {
-        if (deviceId.isNotEmpty()) return deviceId
-        val saved = localStorage.getValue(LocalStorageService.kDouyuDeviceId, "").trim()
-        if (saved.isNotEmpty()) {
-            deviceId = saved
-            return deviceId
+        val cached = deviceId
+        if (cached.isNotEmpty()) return cached
+        return synchronized(deviceIdLock) {
+            if (deviceId.isNotEmpty()) return@synchronized deviceId
+            val saved = localStorage.getValue(LocalStorageService.kDouyuDeviceId, "").trim()
+            if (saved.isNotEmpty()) {
+                deviceId = saved
+                return@synchronized saved
+            }
+            val generated = generateHexDeviceId(32)
+            deviceId = generated
+            localStorage.setValue(LocalStorageService.kDouyuDeviceId, generated)
+            generated
         }
-        val generated = generateHexDeviceId(32)
-        deviceId = generated
-        ioScope.launch { localStorage.setValue(LocalStorageService.kDouyuDeviceId, generated) }
-        return deviceId
     }
 
     /** 生成指定长度的小写 16 进制随机串（对应 Dart generateRandomString 的字符集）。 */
@@ -123,7 +124,7 @@ class DouyuAccountService(
     fun setCookie(value: String, ltp0: String? = null, dyDid: String? = null) {
         val normalized = value.trim()
         cookie = normalized
-        ioScope.launch { localStorage.setValue(LocalStorageService.kDouyuCookie, normalized) }
+        localStorage.setValue(LocalStorageService.kDouyuCookie, normalized)
         _hasCookie.value = normalized.isNotEmpty()
         if (normalized.isEmpty()) {
             clearCredential(LocalStorageService.kDouyuLtp0) { this.ltp0 = it }
@@ -174,6 +175,8 @@ class DouyuAccountService(
             setCookie(renewed, ltp0 = currentLtp0, dyDid = currentDid)
             CoreLog.i("[DouyuAccount] 斗鱼播放 Cookie 已自动续期")
             renewed
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             synchronized(renewLock) { lastRenewFailureAt = System.currentTimeMillis() }
             CoreLog.w("[DouyuAccount] 斗鱼 Cookie 自动续期失败：${e.message}")
@@ -201,13 +204,13 @@ class DouyuAccountService(
         val normalized = value.trim()
         if (normalized.isEmpty()) return
         assign(normalized)
-        ioScope.launch { localStorage.setValue(storageKey, normalized) }
+        localStorage.setValue(storageKey, normalized)
     }
 
     /** 清凭据：内存与本地一起清空（退出登录时用）。 */
     private fun clearCredential(storageKey: String, assign: (String) -> Unit) {
         assign("")
-        ioScope.launch { localStorage.setValue(storageKey, "") }
+        localStorage.setValue(storageKey, "")
     }
 
     private companion object {
