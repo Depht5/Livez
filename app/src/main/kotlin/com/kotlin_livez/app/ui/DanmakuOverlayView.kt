@@ -19,6 +19,7 @@ import coil.request.ImageRequest
 import com.kotlin_livez.app.app.Constant
 import com.kotlin_livez.app.app.controller.AppSettingsController
 import com.kotlin_livez.app.di.ServiceContainer
+import com.kotlin_livez.app.ui.components.normalizeUrl
 import com.kotlin_livez.core.model.LiveMessage
 import com.kotlin_livez.core.model.LiveMessageSpan
 import com.kotlin_livez.core.model.LiveMessageType
@@ -643,13 +644,15 @@ class DanmakuOverlayView @JvmOverloads constructor(
      */
     private fun ensureEmojiPreload(url: String) {
         if (released || !isAttachedToWindow) return
+        val resolvedUrl = normalizeUrl(url)
+        if (resolvedUrl.isEmpty()) return
         // 去重：已缓存 或 同一 url 已在飞 → 直接返回（两套集合同锁，见 inFlightEmojiUrls）
         synchronized(emojiCacheLock) {
             if (emojiCache.containsKey(url) || !inFlightEmojiUrls.add(url)) return
         }
         val appCtx = context.applicationContext
         val request = ImageRequest.Builder(appCtx)
-            .data(url)
+            .data(resolvedUrl)
             .allowHardware(false)
             .target(
                 onSuccess = { drawable ->

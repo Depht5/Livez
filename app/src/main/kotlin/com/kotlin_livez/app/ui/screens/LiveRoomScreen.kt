@@ -23,6 +23,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
@@ -45,6 +46,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -86,8 +88,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -99,6 +103,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.ContentScale
@@ -1999,9 +2004,7 @@ private fun ChatTabContent(
     val jumpPillTransition = remember {
         androidx.compose.animation.core.MutableTransitionState(showJumpToBottom)
     }
-    androidx.compose.runtime.SideEffect {
-        jumpPillTransition.targetState = showJumpToBottom
-    }
+    jumpPillTransition.targetState = showJumpToBottom
     val jumpPillActive = jumpPillTransition.currentState || jumpPillTransition.targetState
     val activeGlass = resolveActiveGlassEffect()
     val chatGlassState = rememberAppGlassBackdropState(
@@ -2087,63 +2090,86 @@ private fun ChatTabContent(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 20.dp),
+                .offset(y = 8.dp),
             enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.92f),
-            exit = fadeOut(tween(150)),
+            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.92f),
         ) {
             val isMiuix = LocalUiStyle.current == AppUiStyle.Miuix
+            val isDark = LocalAppDarkTheme.current
             val pillShape = adaptiveCapsuleShape()
-            if (chatGlassState.isActive) {
-                val pillBaseColor = if (isMiuix) {
-                    MiuixTheme.colorScheme.tertiaryContainer
-                } else {
-                    MaterialTheme.colorScheme.primaryContainer
-                }
-                val pillTextColor = if (isMiuix) {
-                    MiuixTheme.colorScheme.onTertiaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                }
-                // 毛玻璃 / 液态玻璃胶囊：外层承载 appGlassSurface（不提前 clip 以保留液态投影与高光），
-                // 内层裁剪点击涟漪并保持主题高对比文案（Miuix / Material 3 各自跟随色板）。
-                Box(
-                    modifier = Modifier.appGlassSurface(
-                        state = chatGlassState,
-                        role = AppGlassRole.FloatingPill,
-                        shape = pillShape,
-                        baseColor = pillBaseColor,
-                    ),
-                ) {
+            // 与 LiquidGlass FloatingPill 保持一致的 2D 柔和投影参数：
+            // 关闭态与毛玻璃态统一走 Compose 2D dropShadow（替代 HWUI 3D shadowElevation），
+            // 内层四周预留 28dp 对称外溢留白（覆盖 2*12dp + 4dp 阴影范围），避免 AnimatedVisibility
+            // 动画离屏层在 alpha < 1f 期间裁剪阴影以及尾帧解除离屏层时的突跳；
+            // 配合外层 offset(y = 8.dp)，胶囊视觉停靠仍精确距导航栏 20dp。
+            val pillDropShadow = remember(isDark) {
+                Shadow(
+                    radius = 12.dp,
+                    offset = DpOffset(0.dp, 4.dp),
+                    color = Color.Black.copy(alpha = if (isDark) 0.36f else 0.14f),
+                )
+            }
+            Box(modifier = Modifier.padding(28.dp)) {
+                if (chatGlassState.isActive) {
+                    val pillBaseColor = if (isMiuix) {
+                        MiuixTheme.colorScheme.tertiaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer
+                    }
+                    val pillTextColor = if (isMiuix) {
+                        MiuixTheme.colorScheme.onTertiaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    }
+                    // 液态玻璃由 drawBackdrop 自带 2D ShadowNode 投影；毛玻璃在外层补齐同参数 2D dropShadow，
+                    // 不提前 clip 以保留投影与液态高光，内层裁剪点击涟漪并保持主题高对比文案。
+                    val glassShadowModifier = if (chatGlassState.effect == AppGlassEffect.Frosted) {
+                        Modifier.dropShadow(shape = pillShape, shadow = pillDropShadow)
+                    } else {
+                        Modifier
+                    }
                     Box(
-                        modifier = Modifier
-                            .clip(pillShape)
-                            .clickable(onClick = onJumpToBottom)
-                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                        modifier = glassShadowModifier.appGlassSurface(
+                            state = chatGlassState,
+                            role = AppGlassRole.FloatingPill,
+                            shape = pillShape,
+                            baseColor = pillBaseColor,
+                        ),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(pillShape)
+                                .clickable(onClick = onJumpToBottom)
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                        ) {
+                            Text(
+                                text = "回到底部",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = pillTextColor,
+                            )
+                        }
+                    }
+                } else {
+                    val offPillShape = if (isMiuix) pillShape else RoundedCornerShape(20.dp)
+                    // 关闭玻璃效果：改用 2D dropShadow + shadowElevation = 0.dp，
+                    // 规避 HWUI 3D 硬件投影在 AnimatedVisibility 离屏层内的抑制与尾帧硬切，
+                    // 保持与液态玻璃/毛玻璃一致的柔和阴影过渡；Surface 仍负责圆角裁剪点击涟漪。
+                    Surface(
+                        shape = offPillShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier.dropShadow(shape = offPillShape, shadow = pillDropShadow),
                     ) {
                         Text(
                             text = "回到底部",
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = pillTextColor,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier
+                                .clickable(onClick = onJumpToBottom)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                         )
                     }
-                }
-            } else {
-                // Surface 自带 clip(shape) → 内容里的点击涟漪被胶囊圆角裁剪
-                //（PRD「圆角裁剪水波纹」的同一要求）；shadowElevation = 4.dp 让胶囊浮在列表之上。
-                Surface(
-                    shape = if (isMiuix) pillShape else RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shadowElevation = 4.dp,
-                ) {
-                    Text(
-                        text = "回到底部",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier
-                            .clickable(onClick = onJumpToBottom)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
                 }
             }
         }

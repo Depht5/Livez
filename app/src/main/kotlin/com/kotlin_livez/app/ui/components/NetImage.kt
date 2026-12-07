@@ -102,8 +102,21 @@ fun NetImage(
     )
 }
 
-/** URL 归一化：空串原样返回；`//` 前缀补 `https:`（镜像 View 版 NetImage.normalize）。 */
+/**
+ * 图片地址归一化：
+ * - 空串原样返回；
+ * - `//` 前缀补 `https:`（镜像 View 版 NetImage.normalize）；
+ * - `asset://` 前缀（如抖音内置表情 `asset://assets/images/douyin_emoji/1f642.png`）
+ *   转为 Coil 可直接读取的 `file:///android_asset/...`（去掉 Flutter 惯例的 `assets/` 前缀）。
+ */
 fun normalizeUrl(url: String): String {
-    if (url.isEmpty()) return ""
-    return if (url.startsWith("//")) "https:$url" else url
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return ""
+    if (trimmed.startsWith("asset://")) {
+        val rawPath = trimmed.removePrefix("asset://").trimStart('/')
+        val assetPath = rawPath.removePrefix("assets/").trimStart('/')
+        if (assetPath.isEmpty()) return ""
+        return "file:///android_asset/$assetPath"
+    }
+    return if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
 }
