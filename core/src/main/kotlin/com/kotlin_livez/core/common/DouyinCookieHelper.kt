@@ -7,6 +7,8 @@ package com.kotlin_livez.core.common
  */
 object DouyinCookieHelper {
 
+    private val LINE_BREAK_REGEX = Regex("\\r?\\n")
+
     fun hasCustomCookie(cookie: String): Boolean = cookie.trim().isNotEmpty()
 
     fun isOnlyTtwid(cookie: String): Boolean {
@@ -80,7 +82,7 @@ object DouyinCookieHelper {
     }
 
     fun extractCookieFromHeaderText(input: String): String? {
-        val lines = input.split(Regex("\\r?\\n")).map { it.trim() }.filter { it.isNotEmpty() }
+        val lines = input.split(LINE_BREAK_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
         for (i in lines.indices) {
             val line = lines[i]
             val lower = line.lowercase()

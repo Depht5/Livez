@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.javascript.Context
+import org.mozilla.javascript.Function
+import org.mozilla.javascript.Script
 import org.mozilla.javascript.Scriptable
 import java.security.MessageDigest
 import kotlin.random.Random
@@ -26,21 +28,33 @@ object DouyinSign {
             ?.toString(Charsets.UTF_8)
             ?: ""
 
-    private val abogusScript: String by lazy { RhinoJsCompat.sanitize(loadScript("abogus.js")) }
-    private val webMsSdkScript: String by lazy { RhinoJsCompat.sanitize(loadScript("webms_sdk.js")) }
+    private val consoleStubCompiled: Script by lazy {
+        RhinoJsCompat.compileScript(
+            "var console={error:function(){},log:function(){}};",
+            "<console_stub>",
+        )
+    }
 
-    /** 执行 JS 表达式。脚本先行求值，之后对 scope 求 expression。 */
-    private fun evalJs(script: String, expression: String): String {
-        // 必须走 RhinoJsCompat 的上下文：TypedArray 需为小端，否则签名无效（见该类注释）
+    private val abogusCompiled: Script by lazy {
+        RhinoJsCompat.compileScript(RhinoJsCompat.sanitize(loadScript("abogus.js")), "<abogus.js>")
+    }
+
+    private val webMsSdkCompiled: Script by lazy {
+        RhinoJsCompat.compileScript(RhinoJsCompat.sanitize(loadScript("webms_sdk.js")), "<webms_sdk.js>")
+    }
+
+    /** 在沙箱化上下文内执行预编译脚本，并通过 Function.call 安全传参（杜绝字符串拼接注入）。 */
+    private fun callCompiledFunction(
+        compiledScript: Script,
+        funcName: String,
+        vararg args: Any?,
+    ): String {
         val cx = RhinoJsCompat.enterContext()
         return try {
-            cx.optimizationLevel = -1 // 解释模式，规避 Rhino 对大型脚本的编译问题
-            cx.languageVersion = Context.VERSION_ES6
-            val scope: Scriptable = cx.initStandardObjects()
-            cx.evaluateString(scope, "var console={error:function(){},log:function(){}};", "<init>", 1, null)
-            cx.evaluateString(scope, script, "<douyin_sign>", 1, null)
-            val result = cx.evaluateString(scope, expression, "<douyin_sign>", 1, null)
-            Context.toString(result)
+            val scope: Scriptable = RhinoJsCompat.createSandboxedScope(cx)
+            consoleStubCompiled.exec(cx, scope)
+            compiledScript.exec(cx, scope)
+            RhinoJsCompat.callFunction(cx, scope, funcName, *args)
         } finally {
             Context.exit()
         }
@@ -68,7 +82,7 @@ object DouyinSign {
         val unsigned = builder.build()
         // a_bogus 的 JS 入参是**编码态**查询串（对应 Dart `unsignedUrl.split('?').last()`）
         val query = unsigned.encodedQuery.orEmpty()
-        val aBogus = evalJs(abogusScript, "getABogus('$query', '$userAgent')")
+        val aBogus = callCompiledFunction(abogusCompiled, "getABogus", query, userAgent)
         unsigned.newBuilder()
             .addQueryParameter("a_bogus", aBogus)
             .build()
@@ -79,18 +93,29 @@ object DouyinSign {
     suspend fun getSignature(roomId: String, uniqueId: String): String =
         getSignatureForParams(getDefaultSignatureParams(roomId, uniqueId))
 
-    /** 对应 Dart getSignatureForParams。 */
+    /** 对应 Dart getSignatureForParams。单次上下文内复用已求值的脚本，重试免重复加载。 */
     suspend fun getSignatureForParams(params: Map<String, Any?>): String =
         withContext(Dispatchers.Default) {
             val msStub = getMsStubFromParams(params)
-            var signature = evalJs(webMsSdkScript, "getMSSDKSignature('$msStub','$defaultUserAgent')")
-            // 如果 signature 中包含 - 或 =，重新生成（对应 Dart 循环）
-            var guard = 0
-            while ((signature.contains('-') || signature.contains('=')) && guard < 5) {
-                signature = evalJs(webMsSdkScript, "getMSSDKSignature('$msStub','$defaultUserAgent')")
-                guard++
+            val cx = RhinoJsCompat.enterContext()
+            try {
+                val scope: Scriptable = RhinoJsCompat.createSandboxedScope(cx)
+                consoleStubCompiled.exec(cx, scope)
+                webMsSdkCompiled.exec(cx, scope)
+                val fn = scope.get("getMSSDKSignature", scope) as? Function
+                    ?: throw IllegalStateException("JS 函数不存在: getMSSDKSignature")
+                val callArgs = arrayOf<Any>(msStub, defaultUserAgent)
+                var signature = Context.toString(fn.call(cx, scope, scope, callArgs))
+                // 如果 signature 中包含 - 或 =，重新生成（对应 Dart 循环）
+                var guard = 0
+                while ((signature.contains('-') || signature.contains('=')) && guard < 5) {
+                    signature = Context.toString(fn.call(cx, scope, scope, callArgs))
+                    guard++
+                }
+                signature
+            } finally {
+                Context.exit()
             }
-            signature
         }
 
     /** 对应 Dart getMsStub。 */

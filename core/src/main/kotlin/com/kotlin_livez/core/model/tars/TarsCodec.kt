@@ -36,7 +36,7 @@ enum class TarsStructType(val index: Int) {
     SIMPLE_LIST(13);
 
     companion object {
-        fun fromIndex(value: Int): TarsStructType = entries.firstOrNull { it.index == value }
+        fun fromIndex(value: Int): TarsStructType = entries.getOrNull(value)
             ?: throw TarsDecodeException("未知的 Tars 字段类型: $value")
     }
 }

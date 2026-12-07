@@ -1,7 +1,12 @@
 package com.kotlin_livez.core.common
 
+import org.mozilla.javascript.ClassShutter
 import org.mozilla.javascript.Context
 import org.mozilla.javascript.ContextFactory
+import org.mozilla.javascript.Function
+import org.mozilla.javascript.Script
+import org.mozilla.javascript.Scriptable
+import org.mozilla.javascript.ScriptableObject
 
 /**
  * Rhino 兼容化预处理：把 dart_quickjs（QuickJS，标准 ES 语义）能跑的抖音签名脚本
@@ -26,33 +31,121 @@ internal object RhinoJsCompat {
     /** 多于一轮是因为函数体内部的块级声明要等外层移动完成后才可见。 */
     private const val MAX_HOIST_PASSES = 4
 
+    /** 默认单次脚本执行指令预算（足够抖音/斗鱼签名，防死循环 DoS）。 */
+    const val DEFAULT_MAX_INSTRUCTIONS: Long = 10_000_000L
+
+    /** 默认单次脚本执行墙钟超时（毫秒）。 */
+    const val DEFAULT_TIMEOUT_MS: Long = 3_000L
+
+    /** 每执行多少条字节码指令触发一次 watchdog 回调。 */
+    private const val INSTRUCTION_OBSERVER_THRESHOLD = 10_000
+
+    /** 拒绝一切 Java 类反射/LiveConnect 访问（禁止 `Packages.*` / `java.lang.Runtime` 等）。 */
+    private val denyAllClassShutter = ClassShutter { false }
+
     /**
-     * 打开 Rhino 的 `FEATURE_LITTLE_ENDIAN`（默认关闭）。
-     *
-     * **这是抖音弹幕「连不上」的根因**（2026-11-11 逐层定位）：
-     * `webms_sdk.js` 的 webcast 签名用 `Uint32Array` 与 `Uint8Array` **共用同一个 ArrayBuffer**
-     * 做字/字节视图转换；浏览器（V8/QuickJS，以及 x86/ARM 本身）都是**小端**，
-     * 而 Rhino 1.7.15 的 TypedArray 默认按**大端**读写。
-     *
-     * 结果：同一个 msStub/UA 下算出的 signature 与服务端期望的不一致，握手被拒
-     * （HTTP 200 + `handshake-status: 415` / `handshake-msg: DEVICE_BLOCKED`），
-     * 弹幕一条都收不到。
-     *
-     * 实证（固定 `Math.random` 与 `Date` 后两端确定性对比）：
-     * - V8 小端 → `fZCpNb7LVQUdz7fK`（服务端 5/5 接受）
-     * - 在 V8 里把 `Uint32Array` 模拟成大端 → `fZCpNb7LNK9ta73T`，与 Rhino 原始输出**完全一致**
-     *   （服务端 0/5 接受）
-     *
-     * 不用 `ContextFactory.initGlobal(...)`：该 API 全局只能调用一次，且会影响进程内其它
-     * Rhino 使用方（斗鱼签名）。这里改为自建工厂并 `enterContext()`，只作用于本模块。
+     * 沙箱超时/指令超限异常。
+     * 继承 [Error] 而非 [Exception]，避免不可信 JS 脚本内部 `try { while(true){} } catch(e) {}` 吞掉熔断信号。
      */
-    private val littleEndianFactory: ContextFactory = object : ContextFactory() {
-        override fun hasFeature(cx: Context?, featureIndex: Int): Boolean =
-            featureIndex == Context.FEATURE_LITTLE_ENDIAN || super.hasFeature(cx, featureIndex)
+    class RhinoExecutionLimitException(message: String) : Error(message)
+
+    private class SandboxedContext(factory: ContextFactory) : Context(factory) {
+        var executedInstructions: Long = 0L
+        var maxInstructions: Long = DEFAULT_MAX_INSTRUCTIONS
+        var deadlineNanos: Long = Long.MAX_VALUE
     }
 
-    /** 用「小端 TypedArray」上下文取代 `Context.enter()`。 */
-    fun enterContext(): Context = littleEndianFactory.enterContext()
+    /**
+     * 沙箱化 + 小端 TypedArray 上下文工厂：
+     * 1. 打开 `FEATURE_LITTLE_ENDIAN`（抖音 `webms_sdk.js` 必须小端，否则签名被服务端拒为 DEVICE_BLOCKED）。
+     * 2. 关闭 `FEATURE_ENHANCED_JAVA_ACCESS`，配合 `initSafeStandardObjects` + `ClassShutter { false }`
+     *    彻底隔离 JVM / Android API。
+     * 3. 通过 `observeInstructionCount` 实施指令数 + 墙钟双熔断，防止恶意远端 JS 死循环卡死线程。
+     *
+     * 不用 `ContextFactory.initGlobal(...)`：自建工厂独立生效，不污染全局状态。
+     */
+    private val sandboxedFactory: ContextFactory = object : ContextFactory() {
+        override fun makeContext(): Context = SandboxedContext(this).apply {
+            optimizationLevel = -1 // 解释模式，Android 兼容且规避大型脚本字节码生成问题
+            languageVersion = Context.VERSION_ES6
+            instructionObserverThreshold = INSTRUCTION_OBSERVER_THRESHOLD
+            setClassShutter(denyAllClassShutter)
+        }
+
+        override fun hasFeature(cx: Context?, featureIndex: Int): Boolean = when (featureIndex) {
+            Context.FEATURE_LITTLE_ENDIAN -> true
+            Context.FEATURE_ENHANCED_JAVA_ACCESS -> false
+            else -> super.hasFeature(cx, featureIndex)
+        }
+
+        override fun observeInstructionCount(cx: Context, instructionCount: Int) {
+            val scx = cx as? SandboxedContext ?: return
+            scx.executedInstructions += instructionCount
+            if (scx.executedInstructions > scx.maxInstructions) {
+                throw RhinoExecutionLimitException("JS 指令执行超限（>${scx.maxInstructions}）")
+            }
+            if (System.nanoTime() > scx.deadlineNanos) {
+                throw RhinoExecutionLimitException("JS 执行超时")
+            }
+        }
+    }
+
+    /**
+     * 共享只读安全原型 Scope（sealed）：
+     * `initSafeStandardObjects(null, true)` 自动剔除 `Packages`/`java`/`getClass` 等 Java 宿主绑定，
+     * 并将标准对象冻结，多个执行上下文可通过原型链零拷贝共享，免去每次重建标准库开销。
+     */
+    private val sharedSafeProtoScope: ScriptableObject by lazy {
+        val cx = enterContext()
+        try {
+            cx.initSafeStandardObjects(null, true)
+        } finally {
+            Context.exit()
+        }
+    }
+
+    /** 进入带沙箱与指令/超时限制的 Rhino 上下文（小端 TypedArray）。 */
+    fun enterContext(
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        maxInstructions: Long = DEFAULT_MAX_INSTRUCTIONS,
+    ): Context {
+        val cx = sandboxedFactory.enterContext() as SandboxedContext
+        cx.executedInstructions = 0L
+        cx.maxInstructions = maxInstructions
+        cx.deadlineNanos = System.nanoTime() + timeoutMs.coerceAtLeast(1L) * 1_000_000L
+        return cx
+    }
+
+    /** 创建基于只读安全原型链的隔离执行作用域（可自由写入脚本全局变量，无法污染标准对象）。 */
+    fun createSandboxedScope(cx: Context): Scriptable {
+        val scope = cx.newObject(sharedSafeProtoScope)
+        scope.prototype = sharedSafeProtoScope
+        scope.parentScope = null
+        return scope
+    }
+
+    /** 预编译 JS 脚本为线程安全的可复用 [Script]（解释模式 AST，避免每次签名重复词法/语法解析）。 */
+    fun compileScript(source: String, sourceName: String): Script {
+        val cx = enterContext(timeoutMs = 10_000L, maxInstructions = DEFAULT_MAX_INSTRUCTIONS * 2)
+        return try {
+            cx.compileString(source, sourceName, 1, null)
+        } finally {
+            Context.exit()
+        }
+    }
+
+    /** 通过 Function.call 直接传参调用 JS 函数，彻底杜绝字符串拼接导致的 JS 注入。 */
+    fun callFunction(
+        cx: Context,
+        scope: Scriptable,
+        funcName: String,
+        vararg args: Any?,
+    ): String {
+        val fn = scope.get(funcName, scope) as? Function
+            ?: throw IllegalStateException("JS 函数不存在: $funcName")
+        val result = fn.call(cx, scope, scope, args)
+        return Context.toString(result)
+    }
 
     fun sanitize(raw: String): String {
         var s = raw

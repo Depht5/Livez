@@ -48,9 +48,56 @@ class BiliBiliDanmaku : LiveDanmaku() {
     private var webSocketUtil: WebSocketUtil? = null
     private lateinit var args: BiliBiliDanmakuArgs
 
-    private companion object {
+    internal companion object {
         /** 解压后多条 JSON 之间的控制字符分隔符；每包复用，避免高频重新编译正则。 */
         val SPLIT_REGEX = Regex("[\\u0000-\\u001f]+")
+
+        /** 单帧弹幕解压体积上限（4 MiB，对齐 HuyaDanmaku，防畸形压缩包 OOM）。 */
+        const val MAX_DECOMPRESSED_BYTES = 4 * 1024 * 1024
+
+        /** 安全 zlib 解压：带上限限制、截断流防死循环、`finally` 释放原生 Inflater 内存。 */
+        internal fun zlibDecode(body: ByteArray, maxBytes: Int = MAX_DECOMPRESSED_BYTES): ByteArray {
+            val inflater = Inflater()
+            try {
+                inflater.setInput(body)
+                val output = ByteArrayOutputStream()
+                val buf = ByteArray(4096)
+                var total = 0
+                while (!inflater.finished()) {
+                    val count = inflater.inflate(buf)
+                    if (count == 0) {
+                        if (inflater.needsInput() || inflater.needsDictionary()) break
+                    } else {
+                        total += count
+                        if (total > maxBytes) {
+                            throw IllegalStateException("B站弹幕 zlib 解压体积超限（>$maxBytes）")
+                        }
+                        output.write(buf, 0, count)
+                    }
+                }
+                return output.toByteArray()
+            } finally {
+                inflater.end()
+            }
+        }
+
+        /** 安全 brotli 解压：流式分块读取并校验解压上限（防 OOM）。 */
+        internal fun brotliDecode(body: ByteArray, maxBytes: Int = MAX_DECOMPRESSED_BYTES): ByteArray =
+            BrotliInputStream(ByteArrayInputStream(body)).use { stream ->
+                val output = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw IllegalStateException("B站弹幕 brotli 解压体积超限（>$maxBytes）")
+                    }
+                    output.write(buf, 0, read)
+                }
+                output.toByteArray()
+            }
     }
 
     override suspend fun start(arg: Any?) {
@@ -60,6 +107,7 @@ class BiliBiliDanmaku : LiveDanmaku() {
             onClose?.invoke("弹幕信息缺失，已跳过弹幕连接")
             return
         }
+        webSocketUtil?.close()
         webSocketUtil = WebSocketUtil(
             url = "wss://${args.serverHost}/sub",
             heartBeatTime = heartbeatTime.toLong(),
@@ -125,6 +173,7 @@ class BiliBiliDanmaku : LiveDanmaku() {
     }
 
     private fun decodeMessage(bytes: ByteArray) {
+        if (bytes.size < 16) return
         try {
             // 协议版本：0=JSON，1=人气值(Int32)，2=zlib 压缩 Buffer，3=brotli 压缩
             val protocolVersion = readInt(bytes, 6, 2)
@@ -132,6 +181,7 @@ class BiliBiliDanmaku : LiveDanmaku() {
             val operation = readInt(bytes, 8, 4)
             var body = bytes.copyOfRange(16, bytes.size)
             if (operation == 3) {
+                if (body.size < 4) return
                 val online = readInt(body, 0, 4)
                 onMessage?.invoke(
                     LiveMessage(
@@ -160,22 +210,6 @@ class BiliBiliDanmaku : LiveDanmaku() {
             CoreLog.error(e)
         }
     }
-
-    private fun zlibDecode(body: ByteArray): ByteArray {
-        val inflater = Inflater()
-        inflater.setInput(body)
-        val output = ByteArrayOutputStream()
-        val buf = ByteArray(4096)
-        while (!inflater.finished()) {
-            val count = inflater.inflate(buf)
-            output.write(buf, 0, count)
-        }
-        inflater.end()
-        return output.toByteArray()
-    }
-
-    private fun brotliDecode(body: ByteArray): ByteArray =
-        BrotliInputStream(ByteArrayInputStream(body)).use { it.readBytes() }
 
     private fun parseMessage(jsonMessage: String) {
         // 一次弹幕包解压后常有几十条 JSON（在线人数/榜单/进场等），只有这两种需要展示。

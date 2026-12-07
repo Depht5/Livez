@@ -61,12 +61,16 @@ class DouyuPassport(client: OkHttpClient? = null) {
 
     /**
      * 专用客户端：**必须**禁用自动跳转（302 里的 Set-Cookie 才是凭据），
-     * 也不挂日志拦截器。外部注入的 client（单测）同样被规整为不跟随跳转。
+     * 也不挂日志拦截器。默认复用惰性单例；外部注入的 client（单测）同样被规整为不跟随跳转。
      */
-    private val http: OkHttpClient = (client ?: defaultClient()).newBuilder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .build()
+    private val http: OkHttpClient = if (client == null) {
+        sharedDefaultClient
+    } else {
+        client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
 
     /** Passport 会话内的小型 Cookie 罐：按名字小写归一覆盖，仅用于扫码确认链路。 */
     private val sessionCookies = LinkedHashMap<String, String>()
@@ -294,11 +298,19 @@ class DouyuPassport(client: OkHttpClient? = null) {
         /** JSONP 外壳：`cb({...});` */
         private val JSONP_PATTERN = Regex("^[\\w.\\$]+\\s*\\(([\\s\\S]*)\\)\\s*;?$")
 
-        private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .build()
+        /**
+         * 惰性复用的独立 Passport 客户端：不挂 [HttpClient] 日志拦截器且禁用自动跳转，
+         * 避免每次扫码或换票都创建新的线程池与连接池。
+         */
+        private val sharedDefaultClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .build()
+        }
 
         /**
          * 用续期凭据换取新的播放 Cookie。
@@ -318,10 +330,14 @@ class DouyuPassport(client: OkHttpClient? = null) {
             if (dyDid.isEmpty() || ltp0.isEmpty()) {
                 throw CoreError("斗鱼续期凭据缺失，请重新扫码登录")
             }
-            val http = (client ?: defaultClient()).newBuilder()
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .build()
+            val http = if (client == null) {
+                sharedDefaultClient
+            } else {
+                client.newBuilder()
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .build()
+            }
             val fields = LinkedHashMap<String, String>()
             var hops = 0
             var finalStatus = 0

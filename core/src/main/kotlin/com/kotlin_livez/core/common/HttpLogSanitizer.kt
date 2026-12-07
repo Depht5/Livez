@@ -8,8 +8,10 @@ import java.net.URI
  */
 object HttpLogSanitizer {
 
+    private val keyNormalizePattern = Regex("""[-_\s]""")
+
     private val sensitiveTextPattern = Regex(
-        """(password|secret|token|session|csrf|signature|a[_-]?bogus|ttwid|sid[_-]?guard)\s*[:=]\s*([^;,\s&]+)""",
+        """(password|secret|token|session|csrf|signature|a[_-]?bogus|x[_-]?bogus|ttwid|sid[_-]?guard|sessdata|bili[_-]?jct|acf[_-]?auth|acf[_-]?stk|ltp0)\s*[:=]\s*([^;,\s&]+)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -19,7 +21,7 @@ object HttpLogSanitizer {
     )
 
     fun isSensitiveKey(key: String): Boolean {
-        val normalized = key.lowercase().replace(Regex("""[-_\s]"""), "")
+        val normalized = key.lowercase().replace(keyNormalizePattern, "")
         return normalized.contains("cookie") ||
             normalized.contains("authorization") ||
             normalized.contains("password") ||
@@ -30,7 +32,13 @@ object HttpLogSanitizer {
             normalized.contains("signature") ||
             normalized == "ttwid" ||
             normalized == "abogus" ||
-            normalized == "sidguard"
+            normalized == "xbogus" ||
+            normalized == "sidguard" ||
+            normalized == "sessdata" ||
+            normalized == "bilijct" ||
+            normalized == "acfauth" ||
+            normalized == "acfstk" ||
+            normalized == "ltp0"
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -65,7 +73,8 @@ object HttpLogSanitizer {
                 URI(parsed.scheme, parsed.authority, parsed.path, redacted, parsed.fragment).toString()
             }
         } catch (_: Exception) {
-            uri
+            // 非法 URI 解析失败时不得原样透出，回落至文本级脱敏
+            redactText(uri)
         }
     }
 

@@ -269,14 +269,11 @@ data class ChatMessage(
             while (!reader.isAtEnd()) {
                 val tag = reader.readTag()
                 when (tag.fieldNumber) {
-                    1 -> if (tag.wireType == 2) common = reader.readMessage { Common.from(it) } else reader.skipField(tag.wireType)
+                    // 聊天弹幕热路径仅消费 user/content/rtfContent，跳过未使用的 heavy 子消息（common/背景图/礼物图）
                     2 -> if (tag.wireType == 2) user = reader.readMessage { User.from(it) } else reader.skipField(tag.wireType)
                     3 -> if (tag.wireType == 2) content = reader.readString() else reader.skipField(tag.wireType)
                     4 -> if (tag.wireType == 0) visibleToSender = reader.readBoolean() else reader.skipField(tag.wireType)
-                    5 -> if (tag.wireType == 2) backgroundImage = reader.readMessage { Image.from(it) } else reader.skipField(tag.wireType)
                     6 -> if (tag.wireType == 2) fullScreenTextColor = reader.readString() else reader.skipField(tag.wireType)
-                    7 -> if (tag.wireType == 2) backgroundImageV2 = reader.readMessage { Image.from(it) } else reader.skipField(tag.wireType)
-                    9 -> if (tag.wireType == 2) giftImage = reader.readMessage { Image.from(it) } else reader.skipField(tag.wireType)
                     11 -> if (tag.wireType == 0) agreeMsgId = reader.readVarint() else reader.skipField(tag.wireType)
                     12 -> if (tag.wireType == 0) priorityLevel = reader.readInt32() else reader.skipField(tag.wireType)
                     15 -> if (tag.wireType == 0) eventTime = reader.readVarint() else reader.skipField(tag.wireType)

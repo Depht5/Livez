@@ -181,7 +181,7 @@ class WebSocketUtil(
             if (!currentCoroutineContext().isActive || disposed.get() || manualClosed.get()) return
             val attempt = installAttempt() ?: return
             lastAttempt = attempt
-            CoreLog.d("WS 连接：$wsUrl (重连第 $reconnectTime 次, attempt=${attempt.id})")
+            CoreLog.d("WS 连接：${HttpLogSanitizer.redactUri(wsUrl)} (重连第 $reconnectTime 次, attempt=${attempt.id})")
             try {
                 val requestBuilder = Request.Builder().url(wsUrl)
                 headers?.forEach { (key, value) -> requestBuilder.header(key, value) }
@@ -313,7 +313,7 @@ class WebSocketUtil(
     /** onOpen 内直接 ready，避免首帧在初始化 watchdog 之前到达的竞态。 */
     private fun ready(attempt: Attempt) {
         if (!isCurrent(attempt, attempt.socket)) return
-        CoreLog.d("WS 已连接：$url attempt=${attempt.id}")
+        CoreLog.d("WS 已连接：${HttpLogSanitizer.redactUri(url)} attempt=${attempt.id}")
         startHeartBeat(attempt)
         startFirstMessageWatchdog(attempt)
         if (!isCurrent(attempt, attempt.socket)) return

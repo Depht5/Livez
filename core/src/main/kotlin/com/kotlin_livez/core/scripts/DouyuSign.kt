@@ -3,6 +3,7 @@ package com.kotlin_livez.core.scripts
 import com.kotlin_livez.core.common.CoreLog
 import com.kotlin_livez.core.common.RhinoJsCompat
 import org.mozilla.javascript.Context
+import org.mozilla.javascript.Script
 
 /**
  * 斗鱼 H5 播放地址签名。
@@ -27,6 +28,11 @@ object DouyuSign {
 
         """.trimIndent()
 
+    /** 预编译的 CryptoJS 脚本（避免每次取流重新解析 51KB 源码）。 */
+    private val cryptoJsCompiled: Script by lazy {
+        RhinoJsCompat.compileScript(kCryptoJs, "CryptoJS")
+    }
+
     /**
      * 计算签名串。
      *
@@ -40,27 +46,21 @@ object DouyuSign {
      * @param did 设备号（`null`/空白时回退默认值）
      */
     fun getSign(html: String, rid: String, did: String? = null): String {
-        // 统一走 RhinoJsCompat 的上下文（小端 TypedArray）；与抖音签名共用一套 Rhino 配置
+        // 统一走 RhinoJsCompat 沙箱上下文（禁用 Java 反射 + 指令/超时熔断 + 小端 TypedArray）
         val context = RhinoJsCompat.enterContext()
         return try {
-            // 解释模式：Android 不支持 Rhino 的字节码生成，统一使用
-            context.optimizationLevel = -1
-            context.languageVersion = Context.VERSION_ES6
-            val scope = context.initStandardObjects()
-            context.evaluateString(scope, kCryptoJs, "CryptoJS", 1, null)
+            val scope = RhinoJsCompat.createSandboxedScope(context)
+            cryptoJsCompiled.exec(context, scope)
             context.evaluateString(scope, html, "DouyuEnc", 1, null)
 
             // 对应 Dart：time 取当前秒级时间戳；did 由调用方注入（缺省回退常量）
             val signDid = did?.trim()?.takeIf { it.isNotEmpty() } ?: kDefaultDid
-            val time = System.currentTimeMillis() / 1000
-            val result = context.evaluateString(
-                scope,
-                "ub98484234('$rid','$signDid','$time')",
-                "call",
-                1,
-                null,
-            )
-            result?.toString() ?: ""
+            val time = (System.currentTimeMillis() / 1000).toString()
+            // 使用 Function.call 直接传参，避免字符串拼接导致的 JS 注入
+            RhinoJsCompat.callFunction(context, scope, "ub98484234", rid, signDid, time)
+        } catch (e: RhinoJsCompat.RhinoExecutionLimitException) {
+            CoreLog.w("[DouyuSign] 动态签名脚本执行超限已中止: ${e.message}")
+            ""
         } catch (e: Exception) {
             CoreLog.error(e)
             ""

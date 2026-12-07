@@ -29,6 +29,7 @@ import com.kotlin_livez.core.model.tars.GetGameEventMessageBoardReq
 import com.kotlin_livez.core.model.tars.GetGameEventMessageBoardRsp
 import com.kotlin_livez.core.model.tars.HuyaUserId
 import com.kotlin_livez.core.model.tars.TarsHttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonArray
@@ -59,7 +60,9 @@ class HuyaSite : LiveSite() {
     override var id: String = "huya"
     override var name: String = "虎牙直播"
 
+    @Volatile
     private var playUserAgent: String? = null
+    @Volatile
     private var lastHeadlineEmptyLogAt: Long? = null
 
     /** 站点信息 Tars 客户端（对应 Dart tupClient，servantName=liveui）。 */
@@ -94,8 +97,31 @@ class HuyaSite : LiveSite() {
         )
 
         /** 分类缓存（对应 Dart 静态缓存，15 分钟有效）。 */
+        @Volatile
         private var cachedCategories: List<LiveCategory>? = null
+        @Volatile
         private var cachedCategoriesAt: Long = 0L
+
+        private val HNF_GLOBAL_INIT_START = Regex("""window\.HNF_GLOBAL_INIT\s*=\s*""")
+        private val JS_FUNCTION_REGEX = Regex("""function\b[^(]*\([^)]*\)\s*\{[\s\S]*?\}""")
+        private val CHANNEL_ID_REGEX = Regex("""lChannelId"\s*:\s*"?([0-9]+)"?""")
+        private val SUB_CHANNEL_ID_REGEX = Regex("""lSubChannelId"\s*:\s*"?([0-9]+)"?""")
+
+        /**
+         * 线性 O(N) 提取移动端 HTML 里的 `window.HNF_GLOBAL_INIT` JSON 片段，
+         * 消除旧正则 `[\s\S]*?\}[\s\S]*?</script>` 的 O(N²) 回溯，同时修复 `\.\{` 错把空白写为字面点号的问题。
+         */
+        internal fun extractGlobalInitJsonText(html: String): String? {
+            val startMatch = HNF_GLOBAL_INIT_START.find(html) ?: return null
+            val braceStart = html.indexOf('{', startMatch.range.last + 1)
+            if (braceStart < 0) return null
+            val scriptEnd = html.indexOf("</script>", braceStart, ignoreCase = true)
+            if (scriptEnd < 0) return null
+            val braceEnd = html.lastIndexOf('}', scriptEnd)
+            if (braceEnd < braceStart) return null
+            val rawJson = html.substring(braceStart, braceEnd + 1)
+            return JS_FUNCTION_REGEX.replace(rawJson, "\"\"")
+        }
     }
 
     override suspend fun categories(): List<LiveCategory> {
@@ -286,17 +312,23 @@ class HuyaSite : LiveSite() {
         val seqId = presenterUid + clacStartTime
         val secretHash = md5("$seqId|$ctype|$platformId")
 
+        val rawFm = mapAnti["fm"]?.firstOrNull() ?: return antiCode
+        val wsTime = mapAnti["wsTime"]?.firstOrNull() ?: return antiCode
+        val fs = mapAnti["fs"]?.firstOrNull() ?: return antiCode
         val convertUid = rotl64(presenterUid)
         val calcUid = if (isWap) presenterUid else convertUid
-        val fm = decodeQueryComponent(mapAnti["fm"]!!.first())
-        val secretPrefix = String(Base64.getDecoder().decode(fm), Charsets.UTF_8).split('_').first()
-        val wsTime = mapAnti["wsTime"]!!.first()
+        val fm = decodeQueryComponent(rawFm)
+        val decodedFm = runCatching {
+            String(Base64.getDecoder().decode(fm), Charsets.UTF_8)
+        }.getOrNull() ?: return antiCode
+        val secretPrefix = decodedFm.split('_').first()
         val secretStr = "${secretPrefix}_${calcUid}_${stream}_${secretHash}_$wsTime"
 
         val wsSecret = md5(secretStr)
 
         // 与 Dart 一致：每次调用使用新的随机源（非固定种子）
-        val ct = ((wsTime.toLong(16) + Random.nextDouble()) * 1000).toLong()
+        val wsTimeLong = wsTime.toLongOrNull(16) ?: 0L
+        val ct = ((wsTimeLong + Random.nextDouble()) * 1000).toLong()
         val uuid = (((ct % 1e10) + Random.nextDouble()) * 1e3 % 4294967295.0).toInt().toString()
         val antiCodeRes = LinkedHashMap<String, String>()
         antiCodeRes["wsSecret"] = wsSecret
@@ -304,8 +336,8 @@ class HuyaSite : LiveSite() {
         antiCodeRes["seqid"] = seqId.toString()
         antiCodeRes["ctype"] = ctype
         antiCodeRes["ver"] = "1"
-        antiCodeRes["fs"] = mapAnti["fs"]!!.first()
-        antiCodeRes["fm"] = encodeQueryComponent(mapAnti["fm"]!!.first())
+        antiCodeRes["fs"] = fs
+        antiCodeRes["fm"] = encodeQueryComponent(rawFm)
         antiCodeRes["t"] = platformId.toString()
         if (isWap) {
             antiCodeRes["uid"] = presenterUid.toString()
@@ -429,17 +461,12 @@ class HuyaSite : LiveSite() {
             query = emptyMap(),
             header = mapOf("user-agent" to kUserAgent),
         )
-        // 对齐 Dart：`window\.HNF_GLOBAL_INIT.=.\{`（"HNF_GLOBAL_INIT" 后可有空格/括号 + "="）。
-        val match = Regex("""window\.HNF_GLOBAL_INIT.=.\{[\s\S]*?\}[\s\S]*?</script>""").find(resultText)
-        val text = match?.value ?: throw CoreError("虎牙房间信息解析失败")
-        val jsonText = text
-            .replace(Regex("""window\.HNF_GLOBAL_INIT.=.?"""), "")
-            .replace("</script>", "")
-            .replace(Regex("""function.*?\(.*?\)\.\{[\s\S]*?\}""")) { "\"\"" }
+        val jsonText = extractGlobalInitJsonText(resultText)
+            ?: throw CoreError("虎牙房间信息解析失败")
         val jsonObj = HttpClient.json.parseToJsonElement(jsonText).jsonObject
-        var topSid = Regex("""lChannelId"\s*:\s*"?([0-9]+)"?""").find(resultText)
+        var topSid = CHANNEL_ID_REGEX.find(resultText)
             ?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-        var subSid = Regex("""lSubChannelId"\s*:\s*"?([0-9]+)"?""").find(resultText)
+        var subSid = SUB_CHANNEL_ID_REGEX.find(resultText)
             ?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         topSid = if (topSid > 0) topSid else _firstPositiveLongByKeys(jsonObj, setOf("lchannelid", "channelid"))
         subSid = if (subSid > 0) subSid else _firstPositiveLongByKeys(jsonObj, setOf("lsubchannelid", "subchannelid"))
@@ -551,6 +578,8 @@ class HuyaSite : LiveSite() {
                 query = mapOf("ts" to System.currentTimeMillis()),
             )
             playUserAgent = result?.jsonObject?.get("huya")?.jsonObject?.get("user_agent").str()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             CoreLog.error(e)
         }
@@ -613,6 +642,8 @@ class HuyaSite : LiveSite() {
                 if (messages.isNotEmpty()) {
                     return messages
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 CoreLog.error("Huya headline fetch failed for pid=$pid: $e")
             }

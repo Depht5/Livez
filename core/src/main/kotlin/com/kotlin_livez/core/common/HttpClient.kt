@@ -1,10 +1,14 @@
 package com.kotlin_livez.core.common
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.jsonObject
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -12,7 +16,9 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resumeWithException
 
 /**
  * HTTP 客户端（OkHttp 封装）。
@@ -56,18 +62,50 @@ object HttpClient {
         throw CoreError(response.message, statusCode = response.code)
     }
 
+    /**
+     * 协程可取消的 OkHttp 请求执行：协程取消时立即 `call.cancel()` 中断底层 socket，
+     * 且在回调竞态时保证关闭 `Response`，防止连接泄漏与切房/刷新残留请求。
+     */
+    private suspend fun <T> executeCancellable(
+        request: Request,
+        handle: (Response) -> T,
+    ): T = withContext(Dispatchers.IO) {
+        val call = client.newCall(request)
+        val response = suspendCancellableCoroutine<Response> { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        if (cont.isActive) {
+                            cont.resume(response) { _, _, _ -> response.close() }
+                        } else {
+                            response.close()
+                        }
+                    }
+                },
+            )
+        }
+        response.use(handle)
+    }
+
     /** Get 请求，返回文本串。 */
     suspend fun getText(
         url: String,
         query: Map<String, Any?>? = null,
         header: Map<String, Any?>? = null,
-    ): String = withContext(Dispatchers.IO) {
-        try {
+    ): String {
+        return try {
             val req = buildRequest(url, query, header).get().build()
-            client.newCall(req).execute().use { res ->
+            executeCancellable(req) { res ->
                 throwIfBad(res)
                 res.body?.string() ?: ""
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: CoreError) {
             throw e
         } catch (e: Exception) {
@@ -80,13 +118,15 @@ object HttpClient {
         url: String,
         query: Map<String, Any?>? = null,
         header: Map<String, Any?>? = null,
-    ): ByteArray = withContext(Dispatchers.IO) {
-        try {
+    ): ByteArray {
+        return try {
             val req = buildRequest(url, query, header).get().build()
-            client.newCall(req).execute().use { res ->
+            executeCancellable(req) { res ->
                 throwIfBad(res)
                 res.body?.bytes() ?: ByteArray(0)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: CoreError) {
             throw e
         } catch (e: Exception) {
@@ -99,14 +139,16 @@ object HttpClient {
         url: String,
         query: Map<String, Any?>? = null,
         header: Map<String, Any?>? = null,
-    ): JsonElement? = withContext(Dispatchers.IO) {
-        try {
+    ): JsonElement? {
+        return try {
             val req = buildRequest(url, query, header).get().build()
-            client.newCall(req).execute().use { res ->
+            executeCancellable(req) { res ->
                 throwIfBad(res)
-                val text = res.body?.string() ?: return@use null
+                val text = res.body?.string() ?: return@executeCancellable null
                 parseJson(text)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: CoreError) {
             throw e
         } catch (e: Exception) {
@@ -121,28 +163,30 @@ object HttpClient {
         data: Any? = null,
         header: Map<String, Any?>? = null,
         formUrlEncoded: Boolean = false,
-    ): JsonElement? = withContext(Dispatchers.IO) {
-        try {
+    ): JsonElement? {
+        return try {
             val body: RequestBody? = when {
                 data == null -> null
-                formUrlEncoded -> {
-                    val sb = StringBuilder()
-                    (data as? Map<*, *>)?.forEach { (k, v) ->
-                        if (sb.isNotEmpty()) sb.append('&')
-                        sb.append(k).append('=').append(java.net.URLEncoder.encode(v.toString(), "UTF-8"))
-                    }
-                    sb.toString().toRequestBody("application/x-www-form-urlencoded".toMediaType())
+                formUrlEncoded -> when (data) {
+                    is Map<*, *> -> FormBody.Builder().apply {
+                        data.forEach { (k, v) ->
+                            if (k != null) add(k.toString(), v?.toString().orEmpty())
+                        }
+                    }.build()
+                    else -> data.toString().toRequestBody("application/x-www-form-urlencoded".toMediaType())
                 }
                 else -> data.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
             }
             val reqBuilder = buildRequest(url, query, header)
             if (body != null) reqBuilder.post(body) else reqBuilder.post(ByteArray(0).toRequestBody())
             val req = reqBuilder.build()
-            client.newCall(req).execute().use { res ->
+            executeCancellable(req) { res ->
                 throwIfBad(res)
-                val text = res.body?.string() ?: return@use null
+                val text = res.body?.string() ?: return@executeCancellable null
                 parseJson(text)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: CoreError) {
             throw e
         } catch (e: Exception) {
@@ -155,10 +199,12 @@ object HttpClient {
         url: String,
         query: Map<String, Any?>? = null,
         header: Map<String, Any?>? = null,
-    ): Response? = withContext(Dispatchers.IO) {
-        try {
+    ): Response? {
+        return try {
             val req = buildRequest(url, query, header).head().build()
-            client.newCall(req).execute().use { it }
+            executeCancellable(req) { it }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw CoreError("发送HEAD请求失败")
         }

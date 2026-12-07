@@ -23,7 +23,8 @@ import com.kotlin_livez.core.model.LiveSearchAnchorResult
 import com.kotlin_livez.core.model.LiveSearchRoomResult
 import com.kotlin_livez.core.model.LiveSubCategory
 import com.kotlin_livez.core.model.LiveSuperChatMessage
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -34,8 +35,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Response
 import java.net.URLEncoder
 import java.security.SecureRandom
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.random.Random
 
 /**
  * 抖音直播站点实现。
@@ -53,9 +52,15 @@ class DouyinSite : LiveSite() {
     override var name: String = "抖音直播"
 
     /** 用户设置的 cookie */
+    @Volatile
     var cookie: String = ""
 
     override fun danmaku(): LiveDanmaku = DouyinDanmaku()
+
+    private data class CachedWebCookie(
+        val value: String,
+        val cachedAt: Long,
+    )
 
     companion object {
         /** 使用 QQBrowser User-Agent（参考 DouyinLiveRecorder） */
@@ -70,12 +75,38 @@ class DouyinSite : LiveSite() {
         const val kDefaultCookie =
             "ttwid=1%7CB1qls3GdnZhUov9o2NxOMxxYS2ff6OSvEWbv0ytbES4%7C1680522049%7C280d802d6d478e3e78d0c807f7c487e7ffec0ae4e5fdd6a0fe74c3c6af149511"
 
-        /** 直播间 Web Cookie 缓存有效期 */
+        /** 直播间 Web Cookie 缓存有效期与最大 LRU 容量（防止长时间切房后内存无限增长） */
         private const val webCookieCacheTtlMs = 5 * 60 * 1000L
+        private const val maxWebCookieCacheSize = 64
 
-        /** 直播间 Web Cookie 缓存（webRid|baseCookieHash -> cookie，写入时间戳） */
-        private val webCookieCache = ConcurrentHashMap<String, String>()
-        private val webCookieCacheAt = ConcurrentHashMap<String, Long>()
+        private val webCookieCacheLock = Any()
+        private val webCookieCache = object : LinkedHashMap<String, CachedWebCookie>(
+            maxWebCookieCacheSize,
+            0.75f,
+            true,
+        ) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedWebCookie>?): Boolean =
+                size > maxWebCookieCacheSize
+        }
+
+        private val secureRandom = SecureRandom()
+
+        private val RENDER_DATA_REGEX = Regex("""\{\\"state\\":\{\\"appStore.*?\]\\n""")
+
+        /** 生成指定位数的纯数字随机 ID（避免 12 位数字转 Int 必然溢出的问题）。 */
+        internal fun generateRandomNumericId(length: Int): String {
+            if (length <= 0) return ""
+            return buildString(length) {
+                repeat(length) { idx ->
+                    val digit = if (idx == 0 && length > 1) {
+                        1 + secureRandom.nextInt(9)
+                    } else {
+                        secureRandom.nextInt(10)
+                    }
+                    append(digit)
+                }
+            }
+        }
 
         /** 分区图片候选字段（依次尝试，返回第一个非空值） */
         private val partitionImageKeys = listOf(
@@ -147,7 +178,11 @@ class DouyinSite : LiveSite() {
         val requestHeaders = getRequestHeaders()
         val baseCookie = getCookieHeaderValue(requestHeaders)
         return try {
-            val webCookie = withTimeout(5000L) { getWebCookie(webRid) }
+            val webCookie = withTimeoutOrNull(5000L) { getWebCookie(webRid) }
+            if (webCookie == null) {
+                logElapsed("_getDanmakuCookie($webRid) timeout fallback", startAt)
+                return baseCookie
+            }
             val merged = mergeCookieValues(
                 baseCookie,
                 webCookie,
@@ -155,6 +190,8 @@ class DouyinSite : LiveSite() {
             )
             logElapsed("_getDanmakuCookie($webRid)", startAt)
             merged
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             CoreLog.error(e)
             logElapsed("_getDanmakuCookie($webRid) fallback", startAt)
@@ -558,7 +595,7 @@ class DouyinSite : LiveSite() {
         val webRid = room["owner"]?.jsonObject?.get("web_rid").str()
 
         // 读取用户唯一 ID，用于弹幕连接（似非必须，随机生成）
-        val userUniqueId = generateRandomNumber(12).toString()
+        val userUniqueId = generateRandomNumericId(12)
 
         val owner = room["owner"]?.jsonObject
         val categoryInfo = resolveDouyinCategoryInfo(room)
@@ -611,6 +648,8 @@ class DouyinSite : LiveSite() {
             val result = getRoomDetailByWebRidApi(webRid)
             logElapsed("getRoomDetailByWebRid($webRid) api", startAt)
             return result
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             CoreLog.error(e)
             if (e is CoreError && e.statusCode == 444) {
@@ -635,7 +674,7 @@ class DouyinSite : LiveSite() {
         val categoryInfo = resolveDouyinCategoryInfo(roomData)
 
         // 读取用户唯一 ID，用于弹幕连接（似非必须，随机生成）
-        val userUniqueId = generateRandomNumber(12).toString()
+        val userUniqueId = generateRandomNumericId(12)
 
         val owner = roomData["owner"]?.jsonObject
 
@@ -733,7 +772,7 @@ class DouyinSite : LiveSite() {
         if (fallback != null && fallback.isNotEmpty()) {
             return fallback
         }
-        return generateRandomNumber(12).toString()
+        return generateRandomNumericId(12)
     }
 
     private fun resolveNestedString(source: JsonElement?, path: List<String>): String? {
@@ -759,14 +798,12 @@ class DouyinSite : LiveSite() {
         val requestHeaders = getRequestHeaders().toMutableMap()
         val baseCookie = getCookieHeaderValue(requestHeaders)
         val cacheKey = "$webRid|${baseCookie.hashCode()}"
-        val cachedAt = webCookieCacheAt[cacheKey]
-        val cachedValue = webCookieCache[cacheKey]
-        if (cachedAt != null &&
-            cachedValue != null &&
-            System.currentTimeMillis() - cachedAt < webCookieCacheTtlMs
+        val cachedEntry = synchronized(webCookieCacheLock) { webCookieCache[cacheKey] }
+        if (cachedEntry != null &&
+            System.currentTimeMillis() - cachedEntry.cachedAt < webCookieCacheTtlMs
         ) {
             logDebug("_getWebCookie($webRid) 使用缓存")
-            return cachedValue
+            return cachedEntry.value
         }
         val startAt = System.currentTimeMillis()
         requestHeaders["Referer"] = "https://live.douyin.com/$webRid"
@@ -776,11 +813,14 @@ class DouyinSite : LiveSite() {
                 "https://live.douyin.com/$webRid",
                 header = requestHeaders,
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (baseCookie.isNotEmpty()) {
                 logDebug("获取直播间 Web Cookie 的 HEAD 请求失败，使用已保存 Cookie 继续：$e")
-                webCookieCache[cacheKey] = baseCookie
-                webCookieCacheAt[cacheKey] = System.currentTimeMillis()
+                synchronized(webCookieCacheLock) {
+                    webCookieCache[cacheKey] = CachedWebCookie(baseCookie, System.currentTimeMillis())
+                }
                 logElapsed("_getWebCookie($webRid) fallback", startAt)
                 return baseCookie
             }
@@ -800,8 +840,9 @@ class DouyinSite : LiveSite() {
                 dyCookie += "$cookie;"
             }
         }
-        webCookieCache[cacheKey] = dyCookie
-        webCookieCacheAt[cacheKey] = System.currentTimeMillis()
+        synchronized(webCookieCacheLock) {
+            webCookieCache[cacheKey] = CachedWebCookie(dyCookie, System.currentTimeMillis())
+        }
         logElapsed("_getWebCookie($webRid)", startAt)
         return dyCookie
     }
@@ -830,7 +871,7 @@ class DouyinSite : LiveSite() {
             throw CoreError("抖音直播间页面数据不可用，可能是访问受限或页面结构已变化")
         }
 
-        val renderData = Regex("""\{\\"state\\":\{\\"appStore.*?\]\\n""").find(result)?.value ?: ""
+        val renderData = RENDER_DATA_REGEX.find(result)?.value ?: ""
         if (renderData.isEmpty()) {
             throw CoreError("抖音直播间页面数据解析失败，请稍后再试")
         }
@@ -933,6 +974,8 @@ class DouyinSite : LiveSite() {
         val customPlaybackCookie = customPlaybackCookie()
         val firstResult = try {
             request(playbackCookie())
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             if (customPlaybackCookie.isEmpty()) {
                 throw error
@@ -1141,6 +1184,8 @@ class DouyinSite : LiveSite() {
                 "https://live.douyin.com",
                 header = requestHeaders,
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (dyCookie.isEmpty()) {
                 throw e
@@ -1248,6 +1293,8 @@ class DouyinSite : LiveSite() {
                 return status
             }
             resolvedDetail?.status ?: false
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (e is CoreError && e.statusCode == 444) {
                 throw e
@@ -1275,6 +1322,8 @@ class DouyinSite : LiveSite() {
         for (i in attempts.indices) {
             try {
                 return attempts[i]()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (e is CoreError && e.statusCode == 444) {
                     throw e
@@ -1373,19 +1422,8 @@ class DouyinSite : LiveSite() {
         return builder.build().toString()
     }
 
-    /** 生成指定长度的 16 进制随机字符串 */
-    private fun generateRandomString(length: Int): String {
-        val random = SecureRandom()
-        val sb = StringBuilder()
-        repeat(length) { sb.append(random.nextInt(16).toString(16)) }
-        return sb.toString()
-    }
-
-    /** 生成随机的数字 */
-    private fun generateRandomNumber(length: Int): Int {
-        val random = SecureRandom()
-        val sb = StringBuilder()
-        repeat(length) { sb.append(random.nextInt(10)) }
-        return sb.toString().toIntOrNull() ?: Random.nextInt(1000000000)
+    /** 生成指定长度的 16 进制随机字符串（复用共享 SecureRandom）。 */
+    private fun generateRandomString(length: Int): String = buildString(length) {
+        repeat(length) { append(secureRandom.nextInt(16).toString(16)) }
     }
 }

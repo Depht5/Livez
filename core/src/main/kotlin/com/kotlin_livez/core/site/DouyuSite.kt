@@ -22,6 +22,9 @@ import com.kotlin_livez.core.model.LiveSearchRoomResult
 import com.kotlin_livez.core.model.LiveSubCategory
 import com.kotlin_livez.core.model.LiveSuperChatMessage
 import com.kotlin_livez.core.scripts.DouyuSign
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -44,6 +47,7 @@ class DouyuSite : LiveSite() {
      * 匿名播放仍然可用，但斗鱼会对匿名高画质流做时长限制（约 10 分钟后断流）；
      * 配置登录后的 www.douyu.com Cookie 可恢复高画质长期播放。
      */
+    @Volatile
     var cookie: String = ""
 
     /**
@@ -51,34 +55,44 @@ class DouyuSite : LiveSite() {
      * 参与签名 `did` 与请求头 Cookie 的 `dy_did`/`acf_did`（见 [deviceDid]）：
      * 为空时退回 Cookie 的 `acf_did`，再退回进程内兜底设备号。
      */
-    @JvmField
+    @Volatile
     var deviceId: String = ""
 
     /**
      * 取流前 Cookie 续期回调：由 app 层注入（扫码登录后用 LTP0 + dy_did 经 safeAuth 换新 Cookie）。
      * 返回新 Cookie；返回 null 或抛错时沿用现有 Cookie（对应 Dart `DouyuSite.onCookieExpired`）。
      */
+    @Volatile
     var onCookieExpired: (suspend () -> String?)? = null
+
+    private val cookieRenewMutex = Mutex()
 
     /**
      * 取流前检查 Cookie 有效期（`acf_jwt_token` 的 JWT exp，约 7 天）：过期时调用
      * [onCookieExpired] 换新，成功即写回 [cookie]。
+     * 使用 [cookieRenewMutex] 防并发取流重复触发 safeAuth 换票。
      *
      * 续期失败**不抛给播放链路**（只记日志）：沿用旧 Cookie，由断流重试/换线路兜底，
      * 与 Dart `_ensureFreshCookie` 的宽容语义一致。
      */
     internal suspend fun ensureFreshCookie() {
-        val current = cookie.trim()
-        if (current.isEmpty() || !DouyuPassport.isCookieExpired(current)) return
-        val renew = onCookieExpired ?: return
-        try {
-            val renewed = renew()?.trim().orEmpty()
-            if (renewed.isNotEmpty()) {
-                cookie = renewed
-                CoreLog.i("[DouyuSite] 斗鱼播放 Cookie 已自动续期")
+        val initial = cookie.trim()
+        if (initial.isEmpty() || !DouyuPassport.isCookieExpired(initial)) return
+        cookieRenewMutex.withLock {
+            val current = cookie.trim()
+            if (current.isEmpty() || !DouyuPassport.isCookieExpired(current)) return@withLock
+            val renew = onCookieExpired ?: return@withLock
+            try {
+                val renewed = renew()?.trim().orEmpty()
+                if (renewed.isNotEmpty()) {
+                    cookie = renewed
+                    CoreLog.i("[DouyuSite] 斗鱼播放 Cookie 已自动续期")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CoreLog.w("[DouyuSite] 斗鱼 Cookie 自动续期失败：${e.message}")
             }
-        } catch (e: Exception) {
-            CoreLog.w("[DouyuSite] 斗鱼 Cookie 自动续期失败：${e.message}")
         }
     }
 
@@ -322,9 +336,17 @@ class DouyuSite : LiveSite() {
             formUrlEncoded = true,
         )
         val data = result?.jsonObject?.get("data")?.jsonObject
-        val rtmpUrl = data?.get("rtmp_url").str()
-        val rtmpLive = data?.get("rtmp_live").str()
-        return "$rtmpUrl/${htmlUnescape(rtmpLive)}"
+        val rtmpUrl = data?.get("rtmp_url").str().trim()
+        val rtmpLive = data?.get("rtmp_live").str().trim()
+        return composePlayUrl(rtmpUrl, rtmpLive)
+    }
+
+    /** 拼接斗鱼播放地址：rtmp_url 或 rtmp_live 为空时返回空串，避免拼出无效伪 URL `"/"`。 */
+    internal fun composePlayUrl(rtmpUrl: String, rtmpLive: String): String {
+        val host = rtmpUrl.trim()
+        val path = rtmpLive.trim()
+        if (host.isEmpty() || path.isEmpty()) return ""
+        return "$host/${htmlUnescape(path)}"
     }
 
     /**
@@ -350,6 +372,8 @@ class DouyuSite : LiveSite() {
                 val signed = DouyuSign.getSign(script, roomId, deviceDid)
                 if (signed.isNotEmpty()) return signed
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // 瞬时故障：保留 fallback 兼容路径，后续播放响应仍会被校验
         }

@@ -29,14 +29,83 @@ class DouyuDanmaku : LiveDanmaku() {
 
     /** 弹幕服务器候选地址（对应 Dart serverUrls 静态列表）。 */
     companion object {
+        private const val MAX_STT_DEPTH = 32
+
         val serverUrls: List<String> =
             List(6) { index -> "wss://danmuproxy.douyu.com:${8501 + index}" }
+
+        /**
+         * 反序列化接收帧（对应 Dart deserializeDouyu）：读取包长与负载，返回 body 文本。
+         * 包长异常（小于最小头+尾 NUL、负值或越界）视为无效帧返回 null。
+         */
+        internal fun deserializeDouyu(data: ByteArray): String? {
+            if (data.size < 13) return null
+            return try {
+                val reader = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+                val fullMsgLength = reader.int // fullMsgLength
+                reader.int // fullMsgLength2（丢弃）
+                val bodyLength = fullMsgLength - 9
+                reader.short // packType（丢弃）
+                reader.get() // encrypted（丢弃）
+                reader.get() // reserved（丢弃）
+                // 预留末尾 1 字节 NUL（0），避免 bodyLength == reader.remaining() 时越界抛异常
+                if (bodyLength < 0 || bodyLength + 1 > reader.remaining()) {
+                    return null
+                }
+                val bytes = ByteArray(bodyLength)
+                reader.get(bytes)
+                reader.get() // 固定为 0
+                String(bytes, Charsets.UTF_8)
+            } catch (e: Exception) {
+                CoreLog.error(e)
+                null
+            }
+        }
+
+        /**
+         * STT 文本协议解析（对应 Dart sttToJObject），带最大递归深度上限防栈溢出：
+         * `//` 分隔数组、`@=` 键值对象、`@A=` 转义、`@S`→`/`、`@A`→`@`。
+         */
+        internal fun sttToJObject(str: String, depth: Int = 0): JsonElement {
+            if (depth >= MAX_STT_DEPTH) {
+                return JsonPrimitive(unscapeSlashAt(str))
+            }
+            if (str.contains("//")) {
+                val result = mutableListOf<JsonElement>()
+                for (field in str.split("//")) {
+                    if (field.isEmpty()) continue
+                    result.add(sttToJObject(field, depth + 1))
+                }
+                return JsonArray(result)
+            }
+            if (str.contains("@=")) {
+                val obj = LinkedHashMap<String, JsonElement>()
+                for (field in str.split('/')) {
+                    if (field.isEmpty()) continue
+                    val tokens = field.split("@=")
+                    if (tokens.size < 2) continue
+                    val k = tokens[0]
+                    val v = unscapeSlashAt(tokens[1])
+                    obj[k] = sttToJObject(v, depth + 1)
+                }
+                return JsonObject(obj)
+            } else if (str.contains("@A=")) {
+                return sttToJObject(unscapeSlashAt(str), depth + 1)
+            } else {
+                return JsonPrimitive(unscapeSlashAt(str))
+            }
+        }
+
+        /** 反转义（对应 Dart unscapeSlashAt）。 */
+        internal fun unscapeSlashAt(str: String): String =
+            str.replace("@S", "/").replace("@A", "@")
     }
 
     /** 默认连接地址（对应 Dart serverUrl，取第一台）。 */
     var serverUrl: String = serverUrls.first()
 
     override suspend fun start(arg: Any?) {
+        webSocketUtil?.close()
         webSocketUtil = WebSocketUtil(
             url = serverUrl,
             backupUrls = serverUrls.filter { it != serverUrl },
@@ -141,67 +210,6 @@ class DouyuDanmaku : LiveDanmaku() {
             ByteArray(0)
         }
     }
-
-    /**
-     * 反序列化接收帧（对应 Dart deserializeDouyu）：读取包长与负载，返回 body 文本。
-     * 包长异常（0/负/超界）视为无效帧返回 null。
-     */
-    private fun deserializeDouyu(data: ByteArray): String? {
-        return try {
-            val reader = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
-            val fullMsgLength = reader.int // fullMsgLength
-            reader.int // fullMsgLength2（丢弃）
-            val bodyLength = fullMsgLength - 9
-            reader.short // packType（丢弃）
-            reader.get() // encrypted（丢弃）
-            reader.get() // reserved（丢弃）
-            if (bodyLength < 0 || bodyLength > reader.remaining()) {
-                return null
-            }
-            val bytes = ByteArray(bodyLength)
-            reader.get(bytes)
-            reader.get() // 固定为 0
-            String(bytes, Charsets.UTF_8)
-        } catch (e: Exception) {
-            CoreLog.error(e)
-            null
-        }
-    }
-
-    /**
-     * 辣鸡 STT 文本协议解析（对应 Dart sttToJObject）：
-     * `//` 分隔数组、`@=` 键值对象、`@A=` 转义、`@S`→`/`、`@A`→`@`。
-     */
-    private fun sttToJObject(str: String): JsonElement {
-        if (str.contains("//")) {
-            val result = mutableListOf<JsonElement>()
-            for (field in str.split("//")) {
-                if (field.isEmpty()) continue
-                result.add(sttToJObject(field))
-            }
-            return JsonArray(result)
-        }
-        if (str.contains("@=")) {
-            val obj = LinkedHashMap<String, JsonElement>()
-            for (field in str.split('/')) {
-                if (field.isEmpty()) continue
-                val tokens = field.split("@=")
-                if (tokens.size < 2) continue
-                val k = tokens[0]
-                val v = unscapeSlashAt(tokens[1])
-                obj[k] = sttToJObject(v)
-            }
-            return JsonObject(obj)
-        } else if (str.contains("@A=")) {
-            return sttToJObject(unscapeSlashAt(str))
-        } else {
-            return JsonPrimitive(unscapeSlashAt(str))
-        }
-    }
-
-    /** 反转义（对应 Dart unscapeSlashAt）。 */
-    private fun unscapeSlashAt(str: String): String =
-        str.replace("@S", "/").replace("@A", "@")
 
     /** 弹幕颜色（对应 Dart getColor）。 */
     private fun getColor(type: Int): LiveMessageColor = when (type) {

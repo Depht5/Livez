@@ -28,12 +28,27 @@ class ProtoReader(
     private val bytes: ByteArray,
     private var pos: Int = 0,
     private val limit: Int = bytes.size,
+    private val depth: Int = 0,
 ) {
+    private companion object {
+        /** 最大嵌套消息/group 递归深度，防止畸形输入引发 StackOverflowError。 */
+        const val MAX_RECURSION_DEPTH = 64
+    }
+
     /** 是否已读完所有字节 */
     fun isAtEnd(): Boolean = pos >= limit
 
     /** 剩余可读字节数 */
     val remaining: Int get() = limit - pos
+
+    /** 安全读取 length-delimited 长度：使用 64 位范围判断避免 Int 截断与 pos + len 溢出。 */
+    private fun readCheckedLength(errorMessage: String): Int {
+        val rawLen = readVarint()
+        if (rawLen < 0L || rawLen > (limit - pos).toLong()) {
+            throw ProtoParseException(errorMessage)
+        }
+        return rawLen.toInt()
+    }
 
     /** 读取一个 tag（varint），解出字段编号与 wire type */
     fun readTag(): ProtoTag {
@@ -76,13 +91,17 @@ class ProtoReader(
     /** 读取 bool（varint 0/1） */
     fun readBoolean(): Boolean = readVarint() != 0L
 
-    /** 读取 string（length-delimited + UTF-8） */
-    fun readString(): String = String(readBytes(), Charsets.UTF_8)
+    /** 读取 string（length-delimited + UTF-8），直接从底层字节切片解码避免二次拷贝。 */
+    fun readString(): String {
+        val len = readCheckedLength("protobuf string 读取越界")
+        val result = String(bytes, pos, len, Charsets.UTF_8)
+        pos += len
+        return result
+    }
 
     /** 读取 bytes / 嵌入消息载荷（length-delimited），返回子数组副本 */
     fun readBytes(): ByteArray {
-        val len = readVarint().toInt()
-        if (len < 0 || pos + len > limit) throw ProtoParseException("protobuf length-delimited 读取越界")
+        val len = readCheckedLength("protobuf length-delimited 读取越界")
         val result = bytes.copyOfRange(pos, pos + len)
         pos += len
         return result
@@ -90,29 +109,22 @@ class ProtoReader(
 
     /** 读取嵌入消息（length-delimited），交由 [parser] 解析 */
     fun <T> readMessage(parser: (ProtoReader) -> T): T {
-        val len = readVarint().toInt()
-        if (len < 0 || pos + len > limit) throw ProtoParseException("protobuf 嵌入消息读取越界")
-        val sub = ProtoReader(bytes, pos, pos + len)
+        if (depth >= MAX_RECURSION_DEPTH) {
+            throw ProtoParseException("protobuf 嵌入消息递归深度超限（>$MAX_RECURSION_DEPTH）")
+        }
+        val len = readCheckedLength("protobuf 嵌入消息读取越界")
+        val sub = ProtoReader(bytes, pos, pos + len, depth + 1)
         val result = parser(sub)
         pos += len
         return result
     }
 
-    /** 读取 float（32-bit wire type，小端） */
-    fun readFloat(): Float {
-        val len = readVarint().toInt()
-        if (len != 4 || pos + 4 > limit) {
-            pos += len
-            throw ProtoParseException("protobuf float 长度非法")
-        }
-        val value = ByteBuffer.wrap(bytes, pos, 4).order(ByteOrder.LITTLE_ENDIAN).float
-        pos += 4
-        return value
-    }
+    /** 读取 float（wire type 5：固定 4 字节小端 IEEE 754，无长度前缀）。 */
+    fun readFloat(): Float = Float.fromBits(readFixed32())
 
     /** 读取 64-bit wire type 的原始值（小端） */
     fun readFixed64(): Long {
-        if (pos + 8 > limit) throw ProtoParseException("protobuf fixed64 读取越界")
+        if (limit - pos < 8) throw ProtoParseException("protobuf fixed64 读取越界")
         val value = ByteBuffer.wrap(bytes, pos, 8).order(ByteOrder.LITTLE_ENDIAN).long
         pos += 8
         return value
@@ -120,29 +132,31 @@ class ProtoReader(
 
     /** 读取 32-bit wire type 的原始值（小端） */
     fun readFixed32(): Int {
-        if (pos + 4 > limit) throw ProtoParseException("protobuf fixed32 读取越界")
+        if (limit - pos < 4) throw ProtoParseException("protobuf fixed32 读取越界")
         val value = ByteBuffer.wrap(bytes, pos, 4).order(ByteOrder.LITTLE_ENDIAN).int
         pos += 4
         return value
     }
 
-    /** 按 wire type 跳过未知字段（支持嵌套 group 递归跳过） */
-    fun skipField(wireType: Int) {
+    /** 按 wire type 跳过未知字段（支持嵌套 group 递归跳过，并受最大递归深度保护）。 */
+    fun skipField(wireType: Int, groupDepth: Int = 0) {
         when (wireType) {
             0 -> readVarint()
-            1 -> if (pos + 8 > limit) throw ProtoParseException("protobuf 8 字节字段越界") else pos += 8
+            1 -> if (limit - pos < 8) throw ProtoParseException("protobuf 8 字节字段越界") else pos += 8
             2 -> {
-                val len = readVarint().toInt()
-                if (len < 0 || pos + len > limit) throw ProtoParseException("protobuf length-delimited 越界")
+                val len = readCheckedLength("protobuf length-delimited 越界")
                 pos += len
             }
-            5 -> if (pos + 4 > limit) throw ProtoParseException("protobuf 4 字节字段越界") else pos += 4
+            5 -> if (limit - pos < 4) throw ProtoParseException("protobuf 4 字节字段越界") else pos += 4
             3 -> {
+                if (depth + groupDepth >= MAX_RECURSION_DEPTH) {
+                    throw ProtoParseException("protobuf group 递归深度超限（>$MAX_RECURSION_DEPTH）")
+                }
                 // start group：递归跳过直到匹配的 end group
                 while (true) {
                     val tag = readTag()
                     if (tag.wireType == 4) break
-                    skipField(tag.wireType)
+                    skipField(tag.wireType, groupDepth + 1)
                 }
             }
             4 -> throw ProtoParseException("意外的 end group")

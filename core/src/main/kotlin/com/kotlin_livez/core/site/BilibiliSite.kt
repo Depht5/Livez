@@ -22,6 +22,7 @@ import com.kotlin_livez.core.model.LiveSearchAnchorResult
 import com.kotlin_livez.core.model.LiveSearchRoomResult
 import com.kotlin_livez.core.model.LiveSubCategory
 import com.kotlin_livez.core.model.LiveSuperChatMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,8 +47,11 @@ class BiliBiliSite : LiveSite() {
     override var id: String = "bilibili"
     override var name: String = "哔哩哔哩直播"
 
+    @Volatile
     var cookie: String = ""
+    @Volatile
     var userId: Long = 0L
+    @Volatile
     private var accessId: String = ""
 
     override fun danmaku(): LiveDanmaku = BiliBiliDanmaku()
@@ -65,15 +69,31 @@ class BiliBiliSite : LiveSite() {
         )
 
         private const val kMinPlayInfoIntervalMs = 450L
+
+        /** WBI 签名 key 缓存有效期（2 小时，防止跨天轮换后签名失效）。 */
+        private const val kWbiKeyTtlMs = 2 * 60 * 60 * 1000L
+
+        private val EM_TAG_REGEX = Regex("<.*?em.*?>")
+        private val BUVID3_REGEX = Regex("""(?:^|;\s*)buvid3=([^;]+)""")
+        private val BUVID4_REGEX = Regex("""(?:^|;\s*)buvid4=([^;]+)""")
+        private val ACCESS_ID_REGEX = Regex("\"access_id\":\"(.*?)\"")
+
+        /** 从 Cookie 文本中提取 buvid3/buvid4（兼容末尾无分号的最后一项）。 */
+        internal fun parseBuvidFromCookie(cookie: String): Pair<String, String> =
+            (BUVID3_REGEX.find(cookie)?.groupValues?.get(1)?.trim().orEmpty()) to
+                (BUVID4_REGEX.find(cookie)?.groupValues?.get(1)?.trim().orEmpty())
     }
 
+    @Volatile
     private var buvid3: String = ""
+    @Volatile
     private var buvid4: String = ""
 
     @Volatile
     private var lastPlayInfoRequestAt: Long = 0L
 
-    private val playInfoMutex = kotlinx.coroutines.sync.Mutex()
+    private val playInfoMutex = Mutex()
+    private val wbiMutex = Mutex()
 
     private suspend fun getHeader(): Map<String, Any?> {
         if (buvid3.isEmpty()) {
@@ -256,6 +276,8 @@ class BiliBiliSite : LiveSite() {
                         header = getHeader(),
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (e is CoreError && e.statusCode == 429 && attempt < retryDelaysMs.size) {
                     val delayMs = retryDelaysMs[attempt]
@@ -334,6 +356,8 @@ class BiliBiliSite : LiveSite() {
                         "message=${roomDanmakuResult?.jsonObject?.get("message").str()}"
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             CoreLog.w("B站弹幕信息获取失败：roomId=$realRoomId error=$e")
         }
@@ -396,7 +420,7 @@ class BiliBiliSite : LiveSite() {
         val items = (result?.jsonObject?.get("data")?.jsonObject?.get("result")?.jsonObject
             ?.get("live_room")?.jsonArray ?: JsonArray(emptyList())).mapNotNull { item ->
             val obj = item.jsonObject
-            val title = obj["title"].str().orEmpty().replace(Regex("<.*?em.*?>"), "")
+            val title = obj["title"].str().orEmpty().replace(EM_TAG_REGEX, "")
             LiveRoomItem(
                 roomId = obj["roomid"].str().orEmpty(),
                 title = title,
@@ -426,7 +450,7 @@ class BiliBiliSite : LiveSite() {
         val items = (result?.jsonObject?.get("data")?.jsonObject?.get("result")?.jsonArray
             ?: JsonArray(emptyList())).mapNotNull { item ->
             val obj = item.jsonObject
-            val uname = obj["uname"].str().orEmpty().replace(Regex("<.*?em.*?>"), "")
+            val uname = obj["uname"].str().orEmpty().replace(EM_TAG_REGEX, "")
             LiveAnchorItem(
                 roomId = obj["roomid"].str().orEmpty(),
                 avatar = "https:${obj["uface"].str().orEmpty()}@400w.jpg",
@@ -476,11 +500,10 @@ class BiliBiliSite : LiveSite() {
     /** 获取 buvid3 和 buvid4。 */
     private suspend fun getBuvid(): Map<String, String> {
         return try {
-            if (cookie.contains("buvid3")) {
-                mapOf(
-                    "b_3" to Regex("buvid3=(.*?);").find(cookie)?.groupValues?.get(1).orEmpty(),
-                    "b_4" to Regex("buvid4=(.*?);").find(cookie)?.groupValues?.get(1).orEmpty(),
-                )
+            val currentCookie = cookie
+            if (currentCookie.contains("buvid3")) {
+                val (b3, b4) = parseBuvidFromCookie(currentCookie)
+                mapOf("b_3" to b3, "b_4" to b4)
             } else {
                 val result = HttpClient.getJson(
                     "https://api.bilibili.com/x/frontend/finger/spi",
@@ -488,7 +511,7 @@ class BiliBiliSite : LiveSite() {
                     header = mapOf(
                         "user-agent" to kDefaultUserAgent,
                         "referer" to kDefaultReferer,
-                        "cookie" to cookie,
+                        "cookie" to currentCookie,
                     ),
                 )?.jsonObject?.get("data")?.jsonObject
                 mapOf(
@@ -496,27 +519,46 @@ class BiliBiliSite : LiveSite() {
                     "b_4" to result?.get("b_4").str().orEmpty(),
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             mapOf("b_3" to "", "b_4" to "")
         }
     }
 
+    @Volatile
     private var kImgKey = ""
+    @Volatile
     private var kSubKey = ""
+    @Volatile
+    private var wbiKeyUpdatedAt = 0L
 
     private suspend fun getWbiKeys(): Pair<String, String> {
-        if (kImgKey.isNotEmpty() && kSubKey.isNotEmpty()) {
-            return kImgKey to kSubKey
+        val now = System.currentTimeMillis()
+        val cachedImg = kImgKey
+        val cachedSub = kSubKey
+        if (cachedImg.isNotEmpty() && cachedSub.isNotEmpty() && now - wbiKeyUpdatedAt < kWbiKeyTtlMs) {
+            return cachedImg to cachedSub
         }
-        val resp = HttpClient.getJson("https://api.bilibili.com/x/web-interface/nav", header = getHeader())
-        val wbiImg = resp?.jsonObject?.get("data")?.jsonObject?.get("wbi_img")?.jsonObject ?: return "" to ""
-        val imgUrl = wbiImg["img_url"].str().orEmpty()
-        val subUrl = wbiImg["sub_url"].str().orEmpty()
-        val imgKey = imgUrl.substringAfterLast('/').substringBefore('.')
-        val subKey = subUrl.substringAfterLast('/').substringBefore('.')
-        kImgKey = imgKey
-        kSubKey = subKey
-        return imgKey to subKey
+        return wbiMutex.withLock {
+            val innerNow = System.currentTimeMillis()
+            if (kImgKey.isNotEmpty() && kSubKey.isNotEmpty() && innerNow - wbiKeyUpdatedAt < kWbiKeyTtlMs) {
+                return@withLock kImgKey to kSubKey
+            }
+            val resp = HttpClient.getJson("https://api.bilibili.com/x/web-interface/nav", header = getHeader())
+            val wbiImg = resp?.jsonObject?.get("data")?.jsonObject?.get("wbi_img")?.jsonObject
+                ?: return@withLock (kImgKey to kSubKey)
+            val imgUrl = wbiImg["img_url"].str().orEmpty()
+            val subUrl = wbiImg["sub_url"].str().orEmpty()
+            val imgKey = imgUrl.substringAfterLast('/').substringBefore('.')
+            val subKey = subUrl.substringAfterLast('/').substringBefore('.')
+            if (imgKey.isNotEmpty() && subKey.isNotEmpty()) {
+                kImgKey = imgKey
+                kSubKey = subKey
+                wbiKeyUpdatedAt = System.currentTimeMillis()
+            }
+            imgKey to subKey
+        }
     }
 
     private fun getMixinKey(origin: String): String {
@@ -570,7 +612,7 @@ class BiliBiliSite : LiveSite() {
             query = emptyMap(),
             header = getHeader(),
         )
-        val id = Regex("\"access_id\":\"(.*?)\"").find(resp)?.groupValues?.get(1)?.replace("\\", "")
+        val id = ACCESS_ID_REGEX.find(resp)?.groupValues?.get(1)?.replace("\\", "")
         accessId = id.orEmpty()
         return accessId
     }

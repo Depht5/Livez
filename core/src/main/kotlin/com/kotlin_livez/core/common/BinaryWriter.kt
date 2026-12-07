@@ -1,40 +1,39 @@
 package com.kotlin_livez.core.common
 
+import java.io.ByteArrayOutputStream
+
 /**
  * 字节写入工具。
  * 对应 Dart `BinaryWriter`（lib/src/common/binary_writer.dart）。
  * 大端序；`writeInt` 按长度写入 1/2/4/8 字节整数（1 字节取低 8 位无符号），
  * `writeDouble` 按长度写入 4 字节 float / 8 字节 double。
  */
-class BinaryWriter {
+class BinaryWriter(initialCapacity: Int = 64) {
 
-    /** 字节缓冲（对应 Dart 的 List<int> buffer）。 */
-    private val buffer = mutableListOf<Int>()
+    /** 连续字节缓冲（替代逐字节装箱的 MutableList<Int>）。 */
+    private val buffer = ByteArrayOutputStream(initialCapacity)
 
-    /** 当前写入位置（对应 Dart position，始终等于 buffer.length）。 */
-    var position: Int = 0
-        private set
+    /** 当前写入位置（始终等于 buffer.size()）。 */
+    val position: Int
+        get() = buffer.size()
 
     /** 已写入字节数。 */
     val length: Int
-        get() = buffer.size
+        get() = buffer.size()
 
     /** 追加字节列表。 */
     fun writeBytes(list: List<Int>) {
-        for (b in list) buffer.add(b and 0xFF)
-        position += list.size
+        for (b in list) buffer.write(b and 0xFF)
     }
 
     /** 追加字节数组。 */
     fun writeBytes(list: ByteArray) {
-        for (b in list) buffer.add(b.toInt() and 0xFF)
-        position += list.size
+        buffer.write(list)
     }
 
     /** 追加单字节。 */
     fun writeInt8(value: Int) {
-        buffer.add(value and 0xFF)
-        position += 1
+        buffer.write(value and 0xFF)
     }
 
     /**
@@ -42,29 +41,30 @@ class BinaryWriter {
      * len==1 时取低 8 位（无符号，对应 Dart toUnsigned(8)）。
      */
     fun writeInt(value: Long, len: Int) {
-        if (len == 1) {
-            buffer.add((value and 0xFF).toInt())
-        } else if (len == 2) {
-            buffer.add(((value shr 8) and 0xFF).toInt())
-            buffer.add((value and 0xFF).toInt())
-        } else if (len == 4) {
-            buffer.add(((value shr 24) and 0xFF).toInt())
-            buffer.add(((value shr 16) and 0xFF).toInt())
-            buffer.add(((value shr 8) and 0xFF).toInt())
-            buffer.add((value and 0xFF).toInt())
-        } else if (len == 8) {
-            buffer.add(((value shr 56) and 0xFF).toInt())
-            buffer.add(((value shr 48) and 0xFF).toInt())
-            buffer.add(((value shr 40) and 0xFF).toInt())
-            buffer.add(((value shr 32) and 0xFF).toInt())
-            buffer.add(((value shr 24) and 0xFF).toInt())
-            buffer.add(((value shr 16) and 0xFF).toInt())
-            buffer.add(((value shr 8) and 0xFF).toInt())
-            buffer.add((value and 0xFF).toInt())
-        } else {
-            throw IllegalArgumentException("BinaryWriter.writeInt 不支持的长度: $len")
+        when (len) {
+            1 -> buffer.write((value and 0xFF).toInt())
+            2 -> {
+                buffer.write(((value shr 8) and 0xFF).toInt())
+                buffer.write((value and 0xFF).toInt())
+            }
+            4 -> {
+                buffer.write(((value shr 24) and 0xFF).toInt())
+                buffer.write(((value shr 16) and 0xFF).toInt())
+                buffer.write(((value shr 8) and 0xFF).toInt())
+                buffer.write((value and 0xFF).toInt())
+            }
+            8 -> {
+                buffer.write(((value shr 56) and 0xFF).toInt())
+                buffer.write(((value shr 48) and 0xFF).toInt())
+                buffer.write(((value shr 40) and 0xFF).toInt())
+                buffer.write(((value shr 32) and 0xFF).toInt())
+                buffer.write(((value shr 24) and 0xFF).toInt())
+                buffer.write(((value shr 16) and 0xFF).toInt())
+                buffer.write(((value shr 8) and 0xFF).toInt())
+                buffer.write((value and 0xFF).toInt())
+            }
+            else -> throw IllegalArgumentException("BinaryWriter.writeInt 不支持的长度: $len")
         }
-        position += len
     }
 
     /**
@@ -81,7 +81,7 @@ class BinaryWriter {
     }
 
     /** 导出为字节数组。 */
-    fun toByteArray(): ByteArray = buffer.map { it.toByte() }.toByteArray()
+    fun toByteArray(): ByteArray = buffer.toByteArray()
 }
 
 /**

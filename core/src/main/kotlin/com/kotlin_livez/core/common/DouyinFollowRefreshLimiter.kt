@@ -36,6 +36,7 @@ data class DouyinFollowLimiterSummary(
 class DouyinFollowRefreshLimiter private constructor(
     val config: DouyinFollowLimiterConfig,
 ) {
+    private val lock = Any()
     private val startNanos: Long = System.nanoTime()
     private val workerNextReadyAt = MutableList(config.initialConcurrency) { Instant.now() }
     private var successCount = 0
@@ -47,10 +48,10 @@ class DouyinFollowRefreshLimiter private constructor(
 
     val initialConcurrency: Int get() = config.initialConcurrency
     val initialInterval: Duration get() = config.initialInterval
-    val currentIntervalValue: Duration get() = currentInterval
-    val successCountValue: Int get() = successCount
-    val limitedCountValue: Int get() = limitedCount
-    val cooledDownValue: Boolean get() = cooledDown
+    val currentIntervalValue: Duration get() = synchronized(lock) { currentInterval }
+    val successCountValue: Int get() = synchronized(lock) { successCount }
+    val limitedCountValue: Int get() = synchronized(lock) { limitedCount }
+    val cooledDownValue: Boolean get() = synchronized(lock) { cooledDown }
 
     companion object {
         fun forTargetCount(targetCount: Int): DouyinFollowRefreshLimiter = when {
@@ -85,53 +86,60 @@ class DouyinFollowRefreshLimiter private constructor(
         }
     }
 
-    /** 请求前等待，直到该 worker 槽位空闲。 */
+    /** 请求前等待，直到该 worker 槽位空闲（全状态受 lock 保护，避免并发竞态与 <1ms 忙等）。 */
     suspend fun beforeRequest(workerIndex: Int) {
-        if (workerNextReadyAt.isEmpty()) return
-        val slotIndex = if (workerIndex >= 0) workerIndex % workerNextReadyAt.size else 0
+        if (config.initialConcurrency <= 0) return
+        val slotIndex = if (workerIndex >= 0) workerIndex % config.initialConcurrency else 0
         while (true) {
-            val now = Instant.now()
-            val paused = pausedUntil
-            if (paused != null && now.isBefore(paused)) {
-                kotlinx.coroutines.delay(Duration.between(now, paused).toMillis())
-                continue
+            val waitMs: Long = synchronized(lock) {
+                val now = Instant.now()
+                val paused = pausedUntil
+                if (paused != null && now.isBefore(paused)) {
+                    Duration.between(now, paused).toMillis().coerceAtLeast(1L)
+                } else {
+                    val nextReadyAt = workerNextReadyAt[slotIndex]
+                    if (now.isBefore(nextReadyAt)) {
+                        Duration.between(now, nextReadyAt).toMillis().coerceAtLeast(1L)
+                    } else {
+                        workerNextReadyAt[slotIndex] = now.plus(currentInterval)
+                        0L
+                    }
+                }
             }
-            val nextReadyAt = workerNextReadyAt[slotIndex]
-            if (now.isBefore(nextReadyAt)) {
-                kotlinx.coroutines.delay(Duration.between(now, nextReadyAt).toMillis())
-                continue
-            }
-            workerNextReadyAt[slotIndex] = Instant.now().plus(currentInterval)
-            return
+            if (waitMs <= 0L) return
+            kotlinx.coroutines.delay(waitMs)
         }
     }
 
     fun onSuccess() {
-        successCount += 1
-        consecutiveSuccess += 1
-        if (consecutiveSuccess >= 16) {
-            consecutiveSuccess = 0
-            currentInterval = decreaseInterval(currentInterval)
+        synchronized(lock) {
+            successCount += 1
+            consecutiveSuccess += 1
+            if (consecutiveSuccess >= 16) {
+                consecutiveSuccess = 0
+                currentInterval = decreaseInterval(currentInterval)
+            }
         }
     }
 
     /** @return true 表示已触发降级冷却（对应 Dart onLimited 返回 true）。 */
-    fun onLimited(): Boolean {
+    fun onLimited(): Boolean = synchronized(lock) {
         limitedCount += 1
         consecutiveSuccess = 0
         if (limitedCount >= 2) {
             cooledDown = true
-            return true
+            return@synchronized true
         }
         currentInterval = increaseInterval(currentInterval)
-        pausedUntil = Instant.now().plus(Duration.ofSeconds(15))
+        val until = Instant.now().plus(Duration.ofSeconds(15))
+        pausedUntil = until
         for (i in workerNextReadyAt.indices) {
-            workerNextReadyAt[i] = pausedUntil!!
+            workerNextReadyAt[i] = until
         }
-        return false
+        false
     }
 
-    fun finish(targetCount: Int): DouyinFollowLimiterSummary =
+    fun finish(targetCount: Int): DouyinFollowLimiterSummary = synchronized(lock) {
         DouyinFollowLimiterSummary(
             targetCount = targetCount,
             successCount = successCount,
@@ -142,6 +150,7 @@ class DouyinFollowRefreshLimiter private constructor(
             initialConcurrency = config.initialConcurrency,
             elapsed = Duration.ofNanos(System.nanoTime() - startNanos),
         )
+    }
 
     private fun decreaseInterval(value: Duration): Duration {
         val next = value.minus(Duration.ofMillis(20))

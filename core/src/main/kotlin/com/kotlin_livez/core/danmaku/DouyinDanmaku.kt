@@ -16,15 +16,20 @@ import com.kotlin_livez.core.model.LiveMessage
 import com.kotlin_livez.core.model.LiveMessageColor
 import com.kotlin_livez.core.model.LiveMessageSpan
 import com.kotlin_livez.core.model.LiveMessageType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.net.URI
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.GZIPInputStream
 
 /**
@@ -53,12 +58,12 @@ class DouyinDanmaku : LiveDanmaku() {
 
     override var heartbeatTime: Int = 10 * 1000
 
-    private var serverUrl = "wss://webcast3-ws-web-lq.douyin.com/webcast/im/push/v2/"
+    private var serverUrl = DEFAULT_SERVER_URL
     private lateinit var danmakuArgs: DouyinDanmakuArgs
     private var webSocketUtil: WebSocketUtil? = null
 
-    /** 待 flush 的聊天消息缓冲（对应 Dart _pendingChatMessages） */
-    private val pendingChatMessages = mutableListOf<LiveMessage>()
+    /** 待 flush 的聊天消息缓冲（有界双端队列，O(1) 出队，避免高并发弹幕洪峰 OOM）。 */
+    private val pendingChatMessages = ArrayDeque<LiveMessage>()
 
     /** 聊天 flush 定时任务（对应 Dart _flushChatTimer） */
     private var flushChatJob: Job? = null
@@ -69,32 +74,105 @@ class DouyinDanmaku : LiveDanmaku() {
     private var imContext: DouyinImContext? = null
     private var contextRefreshUsed = false
 
-    /** 内部协程作用域（flush 定时、动态上下文刷新） */
+    /** 停止标记：防止在途重连/IM 预取协程在 stop() 后重新复活孤儿 WebSocket。 */
+    private val stopped = AtomicBoolean(false)
+
+    /** 内部协程作用域（flush 定时、动态上下文刷新）；stop() 时整域取消。 */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private companion object {
+    internal companion object {
+        const val DEFAULT_SERVER_URL = "wss://webcast3-ws-web-lq.douyin.com/webcast/im/push/v2/"
+
         /** 单批最多 flush 条数（对应 Dart _maxChatFlushBatch） */
         const val MAX_CHAT_FLUSH_BATCH = 50
 
+        /** 聊天缓冲最大容量（防慢消费场景下无限堆积）。 */
+        const val MAX_PENDING_CHAT_MESSAGES = 500
+
+        /** 单帧 gzip 解压体积上限（4 MiB，对齐 HuyaDanmaku，防压缩炸弹 OOM）。 */
+        const val MAX_DECOMPRESSED_BYTES = 4 * 1024 * 1024
+
         /** flush 间隔毫秒（对应 Dart _chatFlushInterval） */
         const val CHAT_FLUSH_INTERVAL = 80L
+
+        /** 允许动态下发 pushServer 携带抖音 Cookie 的域名白名单后缀。 */
+        private val ALLOWED_PUSH_HOST_SUFFIXES = listOf(
+            "douyin.com",
+            "amemv.com",
+            "snssdk.com",
+            "byteimg.com",
+        )
 
         /** `[表情]` 文本标记；每条聊天复用同一实例，避免高频重新编译正则。 */
         val EMOJI_REGEX = Regex("\\[[^\\[\\]]{1,16}\\]")
 
         /** 固定心跳帧字节：心跳与进房都只发 `PushFrame(payloadType='hb')`，只序列化一次。 */
         val HEARTBEAT_BYTES: ByteArray = PushFrame(payloadType = "hb").writeToBuffer()
+
+        /** 校验动态 pushServer 域名是否属于抖音官方域名白名单（防恶意下发地址带走 Cookie）。 */
+        internal fun isAllowedPushHost(host: String?): Boolean {
+            val normalized = host?.trim()?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return false
+            if (normalized.isEmpty()) return false
+            return ALLOWED_PUSH_HOST_SUFFIXES.any { suffix ->
+                normalized == suffix || normalized.endsWith(".$suffix")
+            }
+        }
+
+        /** 规范化推送服务器地址并强制校验域名白名单（不合规一律回退到默认地址）。 */
+        internal fun normalizePushServerUrl(value: String, fallbackUrl: String = DEFAULT_SERVER_URL): String {
+            var server = value.trim()
+            if (server.isEmpty()) return fallbackUrl
+            if (!server.contains("://")) {
+                server = "wss://$server"
+            }
+            val uri = runCatching { URI(server) }.getOrNull() ?: return fallbackUrl
+            val host = uri.host
+            if (!isAllowedPushHost(host)) {
+                CoreLog.w("[DouyinDanmaku] 已拦截非白名单 pushServer 域名：$host，回退默认地址")
+                return fallbackUrl
+            }
+            val path = if (uri.path.isNullOrEmpty() || uri.path == "/") {
+                "/webcast/im/push/v2/"
+            } else {
+                uri.path
+            }
+            return runCatching {
+                URI("wss", uri.authority, path, uri.query, uri.fragment).toString()
+            }.getOrDefault(fallbackUrl)
+        }
+
+        /** 安全 gzip 解压：流式分块读取并校验解压上限（防压缩炸弹 OOM）。 */
+        internal fun gzipDecode(data: ByteArray, maxBytes: Int = MAX_DECOMPRESSED_BYTES): ByteArray =
+            GZIPInputStream(ByteArrayInputStream(data)).use { stream ->
+                val output = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw IllegalStateException("抖音弹幕 gzip 解压体积超限（>$maxBytes）")
+                    }
+                    output.write(buf, 0, read)
+                }
+                output.toByteArray()
+            }
     }
 
     override suspend fun start(arg: Any?) {
         val startTime = System.currentTimeMillis()
         danmakuArgs = arg as? DouyinDanmakuArgs ?: return
+        if (stopped.get()) return
         contextRefreshUsed = false
         try {
             imContext = fetchImContext()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             CoreLog.w("[DouyinDanmaku] 动态弹幕上下文获取失败，使用兼容地址：$e")
         }
+        if (stopped.get()) return
         openWebSocket()
         CoreLog.i(
             "[DouyinDanmaku] start(${danmakuArgs.webRid}) 耗时 ${System.currentTimeMillis() - startTime}ms",
@@ -214,6 +292,8 @@ class DouyinDanmaku : LiveDanmaku() {
                 "[DouyinDanmaku] IM 预取失败：$reason cookie=${danmakuArgs.cookie.trim().isNotEmpty()}",
             )
             return null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: ProtoParseException) {
             CoreLog.w("[DouyinDanmaku] IM 预取 protobuf 解析失败：$e")
             return null
@@ -249,23 +329,9 @@ class DouyinDanmaku : LiveDanmaku() {
         return null
     }
 
-    /** 规范化推送服务器地址（补 wss:// 前缀与 /webcast/im/push/v2/ 路径）。 */
-    private fun normalizePushServer(value: String): String {
-        var server = value.trim()
-        if (server.isEmpty()) {
-            return serverUrl
-        }
-        if (!server.contains("://")) {
-            server = "wss://$server"
-        }
-        val uri = URI(server)
-        val path = if (uri.path.isEmpty() || uri.path == "/") {
-            "/webcast/im/push/v2/"
-        } else {
-            uri.path
-        }
-        return URI("wss", uri.authority, path, uri.query, uri.fragment).toString()
-    }
+    /** 规范化推送服务器地址（补 wss:// 前缀、路径与域名白名单校验）。 */
+    private fun normalizePushServer(value: String): String =
+        normalizePushServerUrl(value, serverUrl)
 
     /** 构建 WebSocket 连接 URL（查询参数 + webcast 签名）。 */
     private suspend fun buildSocketUrl(base: String, context: DouyinImContext?): String {
@@ -296,7 +362,9 @@ class DouyinDanmaku : LiveDanmaku() {
 
     /** 建立 WebSocket（对应 Dart _openWebSocket）。 */
     private suspend fun openWebSocket() {
+        if (stopped.get()) return
         val urls = socketUrls(imContext)
+        if (stopped.get()) return
         CoreLog.d(
             "[DouyinDanmaku] 连接弹幕服务器 room=${danmakuArgs.webRid} candidates=${urls.size} dynamic=${imContext != null}",
         )
@@ -308,12 +376,16 @@ class DouyinDanmaku : LiveDanmaku() {
             heartBeatTime = heartbeatTime.toLong(),
             onByteMessage = { decodeMessage(it) },
             onReady = {
+                if (stopped.get()) return@WebSocketUtil
                 onReady?.invoke()
                 joinRoom()
             },
             onHeartBeat = { heartbeat() },
-            onReconnect = { onClose?.invoke("与服务器断开连接，正在尝试重连") },
+            onReconnect = {
+                if (!stopped.get()) onClose?.invoke("与服务器断开连接，正在尝试重连")
+            },
             onClose = { e ->
+                if (stopped.get()) return@WebSocketUtil
                 CoreLog.w("[DouyinDanmaku] WebSocket 握手/连接失败：$e")
                 if (!contextRefreshUsed && imContext != null) {
                     contextRefreshUsed = true
@@ -328,19 +400,25 @@ class DouyinDanmaku : LiveDanmaku() {
 
     /** 刷新 IM 上下文并重连（对应 Dart _refreshContextAndReconnect）。 */
     private suspend fun refreshContextAndReconnect(error: String) {
+        if (stopped.get()) return
         CoreLog.w("[DouyinDanmaku] 动态推送连接失败，刷新 IM 上下文：$error")
         try {
             val context = fetchImContext()
+            if (stopped.get()) return
             if (context != null) {
                 webSocketUtil?.close()
                 imContext = context
                 openWebSocket()
                 return
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             CoreLog.w("[DouyinDanmaku] 刷新 IM 上下文失败：$e")
         }
-        onClose?.invoke("服务器连接失败（动态上下文刷新后握手失败）$error")
+        if (!stopped.get()) {
+            onClose?.invoke("服务器连接失败（动态上下文刷新后握手失败）$error")
+        }
     }
 
     /** 心跳：PushFrame(payloadType='hb')。 */
@@ -435,8 +513,13 @@ class DouyinDanmaku : LiveDanmaku() {
 
     /** 入队聊天消息，按批次 flush（对应 Dart _enqueueChatMessage）。 */
     private fun enqueueChatMessage(message: LiveMessage) {
+        if (stopped.get()) return
         synchronized(chatLock) {
-            pendingChatMessages.add(message)
+            if (stopped.get()) return
+            while (pendingChatMessages.size >= MAX_PENDING_CHAT_MESSAGES) {
+                pendingChatMessages.removeFirst()
+            }
+            pendingChatMessages.addLast(message)
             if (pendingChatMessages.size >= MAX_CHAT_FLUSH_BATCH) {
                 if (flushChatJob == null) {
                     flushChatJob = scope.launch { flushChatMessages() }
@@ -457,24 +540,24 @@ class DouyinDanmaku : LiveDanmaku() {
         val batch: List<LiveMessage>
         synchronized(chatLock) {
             flushChatJob = null
-            if (pendingChatMessages.isEmpty()) {
+            if (stopped.get() || pendingChatMessages.isEmpty()) {
                 return
             }
             val batchSize = minOf(pendingChatMessages.size, MAX_CHAT_FLUSH_BATCH)
-            batch = pendingChatMessages.take(batchSize)
-            pendingChatMessages.subList(0, batchSize).clear()
+            val list = ArrayList<LiveMessage>(batchSize)
+            repeat(batchSize) { list.add(pendingChatMessages.removeFirst()) }
+            batch = list
         }
         for (message in batch) {
+            if (stopped.get()) return
             onMessage?.invoke(message)
         }
-        val remaining: Boolean = synchronized(chatLock) { pendingChatMessages.isNotEmpty() }
-        if (remaining) {
-            synchronized(chatLock) {
-                if (flushChatJob == null && pendingChatMessages.isNotEmpty()) {
-                    flushChatJob = scope.launch {
-                        delay(CHAT_FLUSH_INTERVAL)
-                        flushChatMessages()
-                    }
+        if (stopped.get()) return
+        synchronized(chatLock) {
+            if (!stopped.get() && flushChatJob == null && pendingChatMessages.isNotEmpty()) {
+                flushChatJob = scope.launch {
+                    delay(CHAT_FLUSH_INTERVAL)
+                    flushChatMessages()
                 }
             }
         }
@@ -621,6 +704,7 @@ class DouyinDanmaku : LiveDanmaku() {
     }
 
     override fun stop() {
+        stopped.set(true)
         synchronized(chatLock) {
             flushChatJob?.cancel()
             flushChatJob = null
@@ -631,6 +715,7 @@ class DouyinDanmaku : LiveDanmaku() {
         onReady = null
         webSocketUtil?.close()
         webSocketUtil = null
+        scope.cancel()
     }
 
     /** 构建带查询参数的 URL（okhttp 编码，与 Dart Uri.replace(queryParameters:) 对齐）。 */
@@ -639,10 +724,6 @@ class DouyinDanmaku : LiveDanmaku() {
         query.forEach { (k, v) -> builder.addQueryParameter(k, v) }
         return builder.build().toString()
     }
-
-    /** gzip 解压（对应 Dart gzip.decode）。 */
-    private fun gzipDecode(data: ByteArray): ByteArray =
-        GZIPInputStream(ByteArrayInputStream(data)).use { it.readBytes() }
 }
 
 /** IM 上下文（对应 Dart _DouyinImContext）。 */

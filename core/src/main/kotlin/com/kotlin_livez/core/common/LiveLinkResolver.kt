@@ -1,5 +1,6 @@
 package com.kotlin_livez.core.common
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -39,10 +40,12 @@ class OkHttpLiveLinkFetcher(
                     current = current.resolve(location) ?: return@withContext ""
                 }
             }
-            CoreLog.w("短链解析：超过 $MAX_REDIRECTS 跳，放弃 $url")
+            CoreLog.w("短链解析：超过 $MAX_REDIRECTS 跳，放弃 ${HttpLogSanitizer.redactUri(url)}")
             ""
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            CoreLog.e("短链解析失败：$url", e)
+            CoreLog.e("短链解析失败：${HttpLogSanitizer.redactUri(url)}", e)
             ""
         }
     }
@@ -51,14 +54,20 @@ class OkHttpLiveLinkFetcher(
         /** 单个短链最多跟随 5 跳（与 Dart `_maxRedirects` 一致）。 */
         const val MAX_REDIRECTS = 5
 
+        /** 惰性共享的无跳转、无 Cookie、无日志拦截器客户端（避免每次解析重建线程池与连接池）。 */
+        private val sharedDefaultClient: OkHttpClient by lazy {
+            HttpClient.client.newBuilder()
+                .apply { interceptors().clear() }
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .writeTimeout(8, TimeUnit.SECONDS)
+                .build()
+        }
+
         /** 不跟随重定向的客户端：手动读 `Location`，便于做环检测与白名单校验。 */
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
-            .build()
+        fun defaultClient(): OkHttpClient = sharedDefaultClient
     }
 }
 
@@ -87,7 +96,7 @@ class LiveLinkResolver(
                 is LiveUrlOutcome.Rejected -> return outcome
                 is LiveUrlOutcome.ShortLink -> {
                     if (depth >= maxDepth) {
-                        CoreLog.w("短链解析：嵌套超过 $maxDepth 层，放弃 $current")
+                        CoreLog.w("短链解析：嵌套超过 $maxDepth 层，放弃 ${HttpLogSanitizer.redactUri(current)}")
                         return LiveUrlOutcome.Rejected(LiveUrlRejectReason.SHORT_LINK_FAILED)
                     }
                     depth++
