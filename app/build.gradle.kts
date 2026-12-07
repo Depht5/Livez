@@ -40,10 +40,10 @@ android {
         // targetSdk 35（Android 15）：强制 edge-to-edge（本 app 已全局 e2e，无行为回归预期）；
         // 系统栏 setter（statusBarColor/navigationBarColor）在 35 弃用，已迁移 enableEdgeToEdge()。
         targetSdk = 35
-        // 正式版本 0.3.0：Miuix / Material 3 双套界面热切换、双主题三档玻璃效果（关闭/毛玻璃/液态玻璃）、
-        // 子页面顶栏渐变过渡与液态悬浮圆形返回按钮，修复关注页下拉刷新指示器被背景遮挡等问题。
-        versionCode = 42
-        versionName = "0.3.0"
+        // 正式版本 0.3.1：修复抖音弹幕内置表情显示为灰色方块与聊天区「回到底部」按钮阴影过渡异常，
+        // 完成全仓安全加固、并发/内存泄漏修复与存储/播放器/弹幕/转场渲染性能优化。
+        versionCode = 43
+        versionName = "0.3.1"
     }
 
     compileOptions {
